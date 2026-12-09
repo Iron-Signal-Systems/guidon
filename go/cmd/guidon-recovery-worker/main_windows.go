@@ -14,6 +14,16 @@ import (
 )
 
 func main() {
+	if len(os.Args)==4 && (os.Args[1]=="identity" || os.Args[1]=="service-probe") && os.Args[2]=="-expected-sid" {
+		if os.Args[1]=="service-probe" {
+			if err:=runProbeService(os.Args[3]);err!=nil {fmt.Fprintln(os.Stderr,err);os.Exit(1)}
+			return
+		}
+		i,err:=recovery.ObserveWorkerIdentity(os.Args[3])
+		if err!=nil {fmt.Fprintln(os.Stderr,err);os.Exit(1)}
+		if err:=json.NewEncoder(os.Stdout).Encode(i);err!=nil {fmt.Fprintln(os.Stderr,err);os.Exit(1)}
+		return
+	}
 	if len(os.Args)<2 || os.Args[1]!="preflight" {
 		fmt.Fprintln(os.Stderr,"usage: guidon-recovery-worker preflight -target H: -minimum-free-gib 64")
 		os.Exit(2)
