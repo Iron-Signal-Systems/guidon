@@ -37,9 +37,8 @@ func stateSDDL(sid string) string {
 }
 
 // descriptorString converts an owner and DACL to the Windows canonical
-// SDDL representation. Compare the same representation for actual and
-// expected descriptors; reject unexpected ACEs rather than approximate
-// an access check by searching for trustee names.
+// SDDL representation. Actual and expected descriptors are converted by
+// the same Windows API before comparison.
 func descriptorString(descriptor uintptr) (string,error) {
 	proc:=registryAPI.NewProc("ConvertSecurityDescriptorToStringSecurityDescriptorW")
 	if err:=proc.Find();err!=nil {return "",err}
@@ -76,7 +75,7 @@ func verifyRegistryACL(key syscall.Handle,expected string) error {
 	if err!=nil {return err}
 	b,err:=descriptorString(want)
 	if err!=nil {return err}
-	if a!=b {return fmt.Errorf("registry owner or DACL differs from protected profile")}
+	if !sameProtectedAllowDACL(a,b) {return fmt.Errorf("registry owner or DACL differs from protected profile")}
 	return nil
 }
 

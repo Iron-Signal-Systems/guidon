@@ -19,7 +19,10 @@ descendant keys; this is not tamper evidence against a compromised worker.
 Backup Operators and privileged principals are outside the threat boundary.
 
 Native GetSecurityInfo plus Windows SDDL conversion compares actual owner
-and DACL with the exact expected profile. Unexpected ACLs fail closed.
+and DACL with the exact expected profile. The native-converted owner and
+protected-DACL prefix must match exactly; only simple explicit allow ACEs
+with profile-supported flags are accepted, comparing an order-independent
+multiset of complete normalized ACEs. Unexpected entries fail closed.
 The worker reads exact binary public key and pin values and checks the
 hash. The read-only InspectProvisionedCaptureTrust helper requires a valid
 service gMSA token and checks both state parent ACLs and trust key. The
@@ -34,3 +37,12 @@ privileged rollback. Ancestor ACLs, external WSB ownership, protected policy
 artifact transport, integration, startup reconciliation and crash tests
 remain required before capture. Do not provision the lab until a reviewed
 public key and independent pin exist.
+
+DC16 native policy acceptance passed trust, signature, scope and live
+plan matching, but initially refused the Operations state parent because
+Windows reordered the five allow ACEs (both state parents were inspected
+and matched the intended owner, protection, trustee masks and flags).
+The verifier now ignores only order of the native-normalized allow ACEs;
+no ACL or staged policy rewrite is required. Tests cover the observed
+ordering and refusal of additional, missing or altered ACEs, changed
+ownership/protection, deny and inherited ACEs. Native rerun is required.
