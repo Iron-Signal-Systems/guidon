@@ -25,9 +25,12 @@ $ProgressPreference='SilentlyContinue'
 [Console]::OutputEncoding=New-Object System.Text.UTF8Encoding($false)
 Import-Module -Name (Join-Path $PSHOME 'Modules\WindowsServerBackup\WindowsServerBackup.psd1') -ErrorAction Stop
 $ids=@(WindowsServerBackup\Get-WBVolume -CriticalVolumes | ForEach-Object {
-    if ($null -eq $_.PSObject.Properties['VolumeId']) { throw 'WBVolume VolumeId unavailable' }
-    $id=[string]$_.VolumeId
-    if ([string]::IsNullOrWhiteSpace($id)) { throw 'WBVolume VolumeId empty' }
+    # WBVolume MountPoint is the volume GUID path, including unlettered
+    # volumes. Do not use MountPath (a mutable drive/mount path).
+    $property=$_.PSObject.Properties['MountPoint']
+    if ($null -eq $property) { throw 'WBVolume MountPoint unavailable' }
+    $id=[string]$property.Value
+    if ([string]::IsNullOrWhiteSpace($id)) { throw 'WBVolume MountPoint empty' }
     $id
 })
 ConvertTo-Json -InputObject $ids -Compress

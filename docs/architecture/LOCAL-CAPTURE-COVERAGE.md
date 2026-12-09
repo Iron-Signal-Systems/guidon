@@ -7,8 +7,8 @@ identified for this implementation. This is a narrow exception to the native
 API preference: invoke only a fixed read-only command with absolute Windows
 PowerShell executable and system module paths, no profiles, no user script
 or arguments, bounded output, a two-minute timeout and strict volume-ID
-validation. No localized display strings are parsed. WBVolume.VolumeId is
-a provider property that requires native validation on each supported OS;
+validation. No localized display strings are parsed. WBVolume.MountPoint is
+a provider GUID-path property (not MountPath) that requires native validation on each supported OS;
 missing or unexpected representation fails rather than falling back to drive
 letters. No general PowerShell execution surface.
 

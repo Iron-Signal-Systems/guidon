@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"github.com/Iron-Signal-Systems/guidon/go/internal/windows/ad"
@@ -74,6 +75,7 @@ func planServiceMain(argc,argv uintptr) uintptr {
 }
 
 func executePlanProbe() error {
+	started:=time.Now().UTC()
 	i,err:=recovery.ObserveWorkerIdentity(planConfig.sid)
 	if err!=nil {return fmt.Errorf("identity: %w",err)}
 	p,err:=recovery.InspectCapturePlan(planConfig.drive,planConfig.minimum<<30)
@@ -83,12 +85,15 @@ func executePlanProbe() error {
 	}
 	// Report bounded evidence without publishing directory object names or paths.
 	summary:=struct {
+		StartedUTC time.Time `json:"started_utc"`
+		ObservedUTC time.Time `json:"observed_utc"`
+		ProcessID int `json:"process_id"`
 		Identity recovery.WorkerIdentity `json:"identity"`
 		Destination recovery.Target `json:"destination"`
 		Required []recovery.RequiredVolume `json:"required_volumes"`
 		ProviderState string `json:"provider_state"`
 		CaptureState string `json:"capture_state"`
-	}{i,p.Preflight.Destination,p.RequiredVolumes,p.ProviderState,p.CaptureState}
+	}{started,p.ObservedUTC,os.Getpid(),i,p.Preflight.Destination,p.RequiredVolumes,p.ProviderState,p.CaptureState}
 	b,err:=json.Marshal(summary)
 	if err!=nil {return err}
 	return planEvent(4,string(b))

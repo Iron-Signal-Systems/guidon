@@ -1,0 +1,33 @@
+# Copyright (c) 2026 John Joseph Wood. All rights reserved.
+# Use of this source code is governed by the Guidon
+# Source Review License, Version 1.0, found in the repository root LICENSE file.
+name: Phase 4 Windows engineering validation
+on:
+  push:
+    branches: [dev/phase4-ad-local-recovery]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    if: github.ref == 'refs/heads/dev/phase4-ad-local-recovery'
+    runs-on: windows-2022
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: go
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
+      - name: Unit tests
+        run: go test -count=1 -v ./...
+      - name: Static validation
+        run: go vet ./...
+      - name: Build discovery executable
+        run: go build -trimpath -o "$env:RUNNER_TEMP/guidon-ad.exe" ./cmd/guidon-ad
+      - name: Build recovery worker
+        run: go build -trimpath -o "$env:RUNNER_TEMP/guidon-recovery-worker.exe" ./cmd/guidon-recovery-worker

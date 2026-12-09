@@ -27,3 +27,7 @@ records. Plan provider property names and disk-layout ABI require lab
 acceptance under the actual gMSA before any capture can be enabled.
 
 Reference: https://learn.microsoft.com/windows/win32/api/winsvc/nf-winsvc-createservicew
+
+Match positive event JSON started_utc, observed_utc and process_id to the
+fresh SCM start and its PID. A stale stopped service with zero exit codes
+or an earlier success event is not a successful new probe.
