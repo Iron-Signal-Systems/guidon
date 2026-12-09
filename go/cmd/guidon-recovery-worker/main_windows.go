@@ -14,6 +14,15 @@ import (
 )
 
 func main() {
+	if len(os.Args)>1 && (os.Args[1]=="install-plan-probe" || os.Args[1]=="service-plan") {
+		install:=os.Args[1]=="install-plan-probe"
+		p,err:=parsePlanOptions(os.Args[2:],install)
+		if err!=nil {fmt.Fprintln(os.Stderr,err);os.Exit(2)}
+		if install {err=installPlanService(p)} else {err=runPlanService(p)}
+		if err!=nil {fmt.Fprintln(os.Stderr,err);os.Exit(1)}
+		if install {fmt.Println("PLAN_PROBE_SERVICE_REGISTRATION_PASS")}
+		return
+	}
 	if len(os.Args)==4 && (os.Args[1]=="identity" || os.Args[1]=="service-probe") && os.Args[2]=="-expected-sid" {
 		if os.Args[1]=="service-probe" {
 			if err:=runProbeService(os.Args[3]);err!=nil {fmt.Fprintln(os.Stderr,err);os.Exit(1)}

@@ -1,0 +1,179 @@
+// Copyright (c) 2026 John Joseph Wood. All rights reserved.
+// Use of this source code is governed by the Guidon
+// Source Review License, Version 1.0, found in the repository root LICENSE file.
+
+package main
+
+import (
+	"encoding/json"
+	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"syscall"
+	"unsafe"
+
+	"github.com/Iron-Signal-Systems/guidon/go/internal/windows/ad"
+	"github.com/Iron-Signal-Systems/guidon/go/internal/windows/recovery"
+)
+
+const planServiceName = "GuidonRecoveryPlanProbe"
+
+type planOptions struct {
+	sid, account, drive, volume string
+	minimum uint64
+}
+
+func parsePlanOptions(args []string,install bool) (planOptions,error) {
+	var p planOptions
+	f:=flag.NewFlagSet("plan-probe",flag.ContinueOnError)
+	f.StringVar(&p.sid,"expected-sid","","expected worker SID")
+	if install {f.StringVar(&p.account,"account","","domain gMSA")}
+	f.StringVar(&p.drive,"target","","destination drive")
+	f.StringVar(&p.volume,"volume-guid","","expected destination volume GUID")
+	f.Uint64Var(&p.minimum,"minimum-free-gib",0,"minimum free GiB")
+	if err:=f.Parse(args);err!=nil {return p,err}
+	if f.NArg()!=0 || p.minimum==0 || p.minimum>(1<<34)-1 || len(p.drive)!=2 ||
+		p.drive[0]<'A' || p.drive[0]>'Z' || p.drive[1]!=':' || len(p.volume)!=49 {
+		return p,fmt.Errorf("explicit canonical target, volume GUID and minimum required")
+	}
+	sid,err:=syscall.StringToSid(p.sid)
+	if err!=nil {return p,fmt.Errorf("invalid worker SID: %w",err)}
+	canonical,err:=sid.String()
+	if err!=nil || canonical!=p.sid {return p,fmt.Errorf("noncanonical worker SID")}
+	if err:=recovery.ValidateVolumeRoot(p.volume);err!=nil {return p,err}
+	if install && (strings.Count(p.account,`\`)!=1 || !strings.HasSuffix(p.account,"$")) {
+		return p,fmt.Errorf("qualified gMSA name required")
+	}
+	return p,nil
+}
+
+var (
+	planConfig planOptions
+	planMainCallback=syscall.NewCallback(planServiceMain)
+)
+
+func planServiceMain(argc,argv uintptr) uintptr {
+	name,_:=syscall.UTF16PtrFromString(planServiceName)
+	handle,_,_:=serviceAPI.NewProc("RegisterServiceCtrlHandlerExW").Call(uintptr(unsafe.Pointer(name)),probeControlCallback,0)
+	runtime.KeepAlive(name)
+	if handle==0 {return 0}
+	if err:=setProbeStatus(handle,2,0);err!=nil {return 0}
+	if err:=setProbeStatus(handle,4,0);err!=nil {_=setProbeStatus(handle,1,2);return 0}
+	code:=uint32(0)
+	err:=executePlanProbe()
+	if err!=nil {
+		code=1
+		if logErr:=planEvent(1,err.Error());logErr!=nil {code=3}
+	}
+	_ = setProbeStatus(handle,1,code)
+	return 0
+}
+
+func executePlanProbe() error {
+	i,err:=recovery.ObserveWorkerIdentity(planConfig.sid)
+	if err!=nil {return fmt.Errorf("identity: %w",err)}
+	p,err:=recovery.InspectCapturePlan(planConfig.drive,planConfig.minimum<<30)
+	if err!=nil {return fmt.Errorf("plan: %w",err)}
+	if !strings.EqualFold(p.Preflight.Destination.VolumeGUID,planConfig.volume) {
+		return fmt.Errorf("configured destination volume identity mismatch")
+	}
+	// Report bounded evidence without publishing directory object names or paths.
+	summary:=struct {
+		Identity recovery.WorkerIdentity `json:"identity"`
+		Destination recovery.Target `json:"destination"`
+		Required []recovery.RequiredVolume `json:"required_volumes"`
+		ProviderState string `json:"provider_state"`
+		CaptureState string `json:"capture_state"`
+	}{i,p.Preflight.Destination,p.RequiredVolumes,p.ProviderState,p.CaptureState}
+	b,err:=json.Marshal(summary)
+	if err!=nil {return err}
+	return planEvent(4,string(b))
+}
+
+func planEvent(kind uintptr,message string) error {
+	if len(message)>24000 {return fmt.Errorf("plan event exceeds bounded message size")}
+	name,_:=syscall.UTF16PtrFromString(planServiceName)
+	handle,_,e:=serviceAPI.NewProc("RegisterEventSourceW").Call(0,uintptr(unsafe.Pointer(name)))
+	runtime.KeepAlive(name)
+	if handle==0 {return fmt.Errorf("RegisterEventSourceW: %w",e)}
+	defer serviceAPI.NewProc("DeregisterEventSource").Call(handle)
+	msg,err:=syscall.UTF16PtrFromString(message)
+	if err!=nil {return err}
+	values:=[1]*uint16{msg}
+	rc,_,e:=serviceAPI.NewProc("ReportEventW").Call(handle,kind,0,1,0,1,0,uintptr(unsafe.Pointer(&values[0])),0)
+	runtime.KeepAlive(values)
+	runtime.KeepAlive(msg)
+	if rc==0 {return fmt.Errorf("ReportEventW: %w",e)}
+	return nil
+}
+
+func runPlanService(p planOptions) error {
+	for _,n:=range []string{"StartServiceCtrlDispatcherW","RegisterServiceCtrlHandlerExW","SetServiceStatus","RegisterEventSourceW","DeregisterEventSource","ReportEventW"} {
+		if err:=serviceAPI.NewProc(n).Find();err!=nil {return err}
+	}
+	planConfig=p
+	name,err:=syscall.UTF16PtrFromString(planServiceName)
+	if err!=nil {return err}
+	table:=[2]serviceTableEntry{{Name:name,Main:planMainCallback},{}}
+	rc,_,e:=serviceAPI.NewProc("StartServiceCtrlDispatcherW").Call(uintptr(unsafe.Pointer(&table[0])))
+	runtime.KeepAlive(table)
+	if rc==0 {return fmt.Errorf("StartServiceCtrlDispatcherW: %w",e)}
+	return nil
+}
+
+// installPlanService is a lab installer for one fixed service and typed plan.
+// It performs no privilege assignment, account creation, start or overwrite.
+func installPlanService(p planOptions) error {
+	sid,_,_,err:=syscall.LookupSID("",p.account)
+	if err!=nil {return fmt.Errorf("LookupAccountName: %w",err)}
+	s,err:=sid.String()
+	if err!=nil || s!=p.sid {return fmt.Errorf("account does not match expected SID")}
+	sam,err:=ad.VerifyGroupManagedAccount(p.sid)
+	if err!=nil {return err}
+	parts:=strings.Split(p.account,`\`)
+	if !strings.EqualFold(parts[1],sam) {return fmt.Errorf("account name does not match directory gMSA")}
+	exe,err:=os.Executable()
+	if err!=nil {return err}
+	root:=os.Getenv("ProgramFiles")
+	if !filepath.IsAbs(root) {return fmt.Errorf("ProgramFiles location unavailable")}
+	expected:=filepath.Join(root,"Guidon","Probe","guidon-recovery-worker.exe")
+	if !strings.EqualFold(filepath.Clean(exe),expected) {return fmt.Errorf("install must run from %s",expected)}
+	// The operator must independently establish protected ACLs. Refuse
+	// symlink/junction redirection on the staged executable and parents.
+	for path:=expected;;path=filepath.Dir(path) {
+		ptr,err:=syscall.UTF16PtrFromString(path)
+		if err!=nil {return err}
+		attr,err:=syscall.GetFileAttributes(ptr)
+		if err!=nil {return err}
+		if attr&syscall.FILE_ATTRIBUTE_REPARSE_POINT!=0 {return fmt.Errorf("reparse point in service executable path")}
+		if filepath.Dir(path)==path {break}
+	}
+	args:=[]string{exe,"service-plan","-expected-sid",p.sid,"-target",p.drive,"-volume-guid",p.volume,"-minimum-free-gib",strconv.FormatUint(p.minimum,10)}
+	for i:=range args {args[i]=syscall.EscapeArg(args[i])}
+	binary,err:=syscall.UTF16PtrFromString(strings.Join(args," "))
+	if err!=nil {return err}
+	name,_:=syscall.UTF16PtrFromString(planServiceName)
+	display,_:=syscall.UTF16PtrFromString("Guidon Recovery Plan Probe")
+	account,err:=syscall.UTF16PtrFromString(p.account)
+	if err!=nil {return err}
+	for _,n:=range []string{"OpenSCManagerW","CreateServiceW","CloseServiceHandle"} {
+		if err:=serviceAPI.NewProc(n).Find();err!=nil {return err}
+	}
+	closeHandle:=serviceAPI.NewProc("CloseServiceHandle")
+	manager,_,e:=serviceAPI.NewProc("OpenSCManagerW").Call(0,0,3)
+	if manager==0 {return fmt.Errorf("OpenSCManagerW: %w",e)}
+	defer closeHandle.Call(manager)
+	service,_,e:=serviceAPI.NewProc("CreateServiceW").Call(manager,uintptr(unsafe.Pointer(name)),uintptr(unsafe.Pointer(display)),4,0x10,3,1,uintptr(unsafe.Pointer(binary)),0,0,0,uintptr(unsafe.Pointer(account)),0)
+	runtime.KeepAlive(name)
+	runtime.KeepAlive(display)
+	runtime.KeepAlive(binary)
+	runtime.KeepAlive(account)
+	if service==0 {return fmt.Errorf("CreateServiceW: %w",e)}
+	rc,_,e:=closeHandle.Call(service)
+	if rc==0 {return fmt.Errorf("service registered but CloseServiceHandle failed: %w",e)}
+	return nil
+}
