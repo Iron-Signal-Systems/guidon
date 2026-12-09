@@ -20,7 +20,7 @@ func TestProposedPolicy(t *testing.T) {
 		Host:"dc.example.test",DomainGUID:"01234567-89ab-cdef-0123-456789abcdef",
 		WorkerSID:"S-1-5-21-1-2-3-1001",DestinationDrive:"H:",
 		DestinationVolumeGUID:`\\?\Volume{01234567-89ab-cdef-0123-456789abcdef}\`,
-		MinimumAvailableBytes:1,IssuedAt:"2026-01-01T11:00:00Z",
+		MinimumAvailableBytes:1,PlanSHA256:digest([]byte("plan")),IssuedAt:"2026-01-01T11:00:00Z",
 		ExpiresAt:"2026-01-01T13:00:00Z",Operation:"windows_bmr_system_state_copy",
 	}
 	payload,_:=json.Marshal(p)
@@ -43,7 +43,7 @@ func TestProposedPolicy(t *testing.T) {
 	s.Signature=hex.EncodeToString(ed25519.Sign(priv,s.statement()))
 	sig,_=json.Marshal(s)
 	if _,err:=VerifyProposedCapturePolicy(payload,sig,key,now);err==nil {t.Fatal("accepted another signature purpose")}
-	b:=PreflightBinding{p.DomainGUID,p.DestinationVolumeGUID,p.DestinationDrive,p.MinimumAvailableBytes}
+	b:=PreflightBinding{DomainGUID:p.DomainGUID,VolumeGUID:p.DestinationVolumeGUID,Drive:p.DestinationDrive,Minimum:p.MinimumAvailableBytes,PlanSHA256:p.PlanSHA256}
 	if err:=matchPreflight(p,p.Host,p.WorkerSID,b);err!=nil {t.Fatal(err)}
 	b.Drive="G:"
 	if err:=matchPreflight(p,p.Host,p.WorkerSID,b);err==nil {t.Fatal("accepted changed target")}

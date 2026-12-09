@@ -17,6 +17,7 @@ type CapturePlan struct {
 	RequiredVolumes []RequiredVolume `json:"required_volumes"`
 	ProviderState string `json:"provider_state"`
 	CaptureState string `json:"capture_state"`
+	PlanSHA256 string `json:"plan_sha256"`
 }
 
 // InspectCapturePlan combines live WSB critical volume observations with
@@ -42,5 +43,7 @@ func InspectCapturePlan(drive string,minimum uint64) (CapturePlan,error) {
 	plan.ObservedUTC=time.Now().UTC()
 	plan.ProviderState="wsb_critical_volumes_observed"
 	plan.CaptureState="not_performed"
+	plan.PlanSHA256,err=scopeDigest(p.DomainGUID,p.Destination,p.DestinationLayout,p.SourceDiskLayouts,p.SourceComponents,required)
+	if err!=nil {return CapturePlan{},err}
 	return plan,nil
 }

@@ -37,6 +37,7 @@ type CapturePolicy struct {
 	IssuedAt string `json:"issued_at"`
 	ExpiresAt string `json:"expires_at"`
 	Operation string `json:"operation"`
+	PlanSHA256 string `json:"plan_sha256"`
 }
 
 type policySignature struct {
@@ -127,6 +128,7 @@ func (p CapturePolicy) validate(now time.Time) error {
 	if len(g)!=49 || !strings.HasPrefix(g,`\\?\Volume{`) || !strings.HasSuffix(g,`}\`) || !uuid(g[11:47],false) {
 		return fmt.Errorf("invalid destination volume GUID")
 	}
+	if !validDigest(p.PlanSHA256) {return fmt.Errorf("invalid capture plan digest")}
 	if p.MinimumAvailableBytes==0 {return fmt.Errorf("minimum capacity required")}
 	start,err:=utc(p.IssuedAt)
 	if err!=nil {return err}
@@ -154,7 +156,7 @@ func (s policySignature) statement() []byte {
 func VerifyProposedCapturePolicy(payload,signature []byte,key ed25519.PublicKey,now time.Time) (CapturePolicy,error) {
 	var p CapturePolicy
 	var s policySignature
-	if err:=flatJSON(payload,&p,"schema","schema_version","operation_id","host","domain_guid","worker_sid","destination_drive","destination_volume_guid","minimum_available_bytes","issued_at","expires_at","operation");err!=nil {return p,err}
+	if err:=flatJSON(payload,&p,"schema","schema_version","operation_id","host","domain_guid","worker_sid","destination_drive","destination_volume_guid","minimum_available_bytes","issued_at","expires_at","operation","plan_sha256");err!=nil {return p,err}
 	if err:=p.validate(now);err!=nil {return p,err}
 	if err:=flatJSON(signature,&s,"schema","schema_version","signature_id","purpose","algorithm","signing_key_id","payload_sha256","created_at","signature");err!=nil {return p,err}
 	if s.Schema!="guidon.signature" || s.SchemaVersion!=1 || s.Purpose!=policyPurpose || s.Algorithm!="ed25519" || !uuid(s.SignatureID,true) {
@@ -175,7 +177,7 @@ func VerifyProposedCapturePolicy(payload,signature []byte,key ed25519.PublicKey,
 // matchPreflight verifies policy binding without claiming authorization.
 func matchPreflight(p CapturePolicy,host,sid string,f PreflightBinding) error {
 	if !strings.EqualFold(host,p.Host) || sid!=p.WorkerSID || !strings.EqualFold(f.DomainGUID,p.DomainGUID) ||
-		!strings.EqualFold(f.VolumeGUID,p.DestinationVolumeGUID) || f.Drive!=p.DestinationDrive || f.Minimum!=p.MinimumAvailableBytes {
+		!strings.EqualFold(f.VolumeGUID,p.DestinationVolumeGUID) || f.Drive!=p.DestinationDrive || f.Minimum!=p.MinimumAvailableBytes || f.PlanSHA256!=p.PlanSHA256 {
 		return fmt.Errorf("capture policy does not match local observations")
 	}
 	return nil
@@ -183,5 +185,6 @@ func matchPreflight(p CapturePolicy,host,sid string,f PreflightBinding) error {
 
 type PreflightBinding struct {
 	DomainGUID,VolumeGUID,Drive string
+	PlanSHA256 string
 	Minimum uint64
 }

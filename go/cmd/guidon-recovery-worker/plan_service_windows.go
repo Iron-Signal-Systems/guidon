@@ -93,7 +93,8 @@ func executePlanProbe() error {
 		Required []recovery.RequiredVolume `json:"required_volumes"`
 		ProviderState string `json:"provider_state"`
 		CaptureState string `json:"capture_state"`
-	}{started,p.ObservedUTC,os.Getpid(),i,p.Preflight.Destination,p.RequiredVolumes,p.ProviderState,p.CaptureState}
+		PlanSHA256 string `json:"plan_sha256"`
+	}{started,p.ObservedUTC,os.Getpid(),i,p.Preflight.Destination,p.RequiredVolumes,p.ProviderState,p.CaptureState,p.PlanSHA256}
 	b,err:=json.Marshal(summary)
 	if err!=nil {return err}
 	return planEvent(4,string(b))
