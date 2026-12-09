@@ -27,3 +27,15 @@ No public capture activation exists.
 Microsoft provider references:
 https://learn.microsoft.com/powershell/module/windowsserverbackup/get-wbjob
 https://learn.microsoft.com/powershell/module/windowsserverbackup/get-wbpolicy
+
+Native DC16 Server 2016 Core acceptance on 2026-12-09 returned zero
+configured policies and one empty WBJob object: JobState Unknown, JobType
+None, null StartTime and EndTime. Recognize only that exact empty tuple
+(including native null/minimum/filetime-zero timestamp representations),
+preserve the placeholder indicator, and keep other unknown states held.
+Missing native properties or unexpected timestamp types refuse. Terminal
+jobs must have a known nonempty type and ordered start/end times.
+This correction requires native revalidation; it does not provide an
+exclusive backup lock. Catalog and repeated plan checks passed on DC16:
+both unlettered system-reserved and Windows/AD volumes were observed in
+the manual safety catalog and required plan. No capture was performed.
