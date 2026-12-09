@@ -11,3 +11,22 @@ privilege, ACL modification, impersonation or backup operation.
 A diagnostic pass does not override the original plan failure. Query
 Application log by time and filter ProviderName afterward; the unregistered
 classic source is not reliably usable in a Get-WinEvent provider filter.
+
+## DC16 result and provisioning
+
+On 2026-12-09 the independent probe passed nine of ten checks. The
+specific failure was RegOpenKeyEx with KEY_QUERY_VALUE on NTDS Parameters
+while reading the DSA Database file configuration. All tested disk,
+volume, topology and WSB interfaces passed. Use the explicit administrative
+Grant-GuidonNTDSPathRead.ps1 provisioning script on the intended DC.
+It validates the exact installed gMSA SID, refuses unexpected existing
+worker ACEs, and adds a non-inherited QueryValues allow ACE only on
+HKLM\SYSTEM\CurrentControlSet\Services\NTDS\Parameters. This grants
+query access to values in that key, not just the three values Guidon uses;
+Windows does not support per-value ACLs. It does not grant write, subkey
+inheritance, ownership, or administrative group membership. Existing ACL
+entries remain in place; run during a coordinated provisioning window.
+Effective rights and group-derived permissions are separate from this
+explicit ACE. The service must independently revalidate the full plan.
+Native path resolution of NTDS files is still untested under the gMSA
+because the original plan stopped at registry access. No capture enabled.
