@@ -5,6 +5,7 @@
 package recovery
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"runtime"
@@ -16,6 +17,14 @@ import (
 // resolveSource opens the actual object without FILE_FLAG_OPEN_REPARSE_POINT,
 // following mount points and junctions. It reads no file content.
 func resolveSource(path string) (string,string,error) {
+	final,g,err:=resolveSourceMetadata(path,0)
+	if !errors.Is(err,syscall.ERROR_ACCESS_DENIED) {return final,g,err}
+	// Retry only a denied metadata observation with the existing backup
+	// privilege enabled on a temporary thread token. No file content is read.
+	return withBackupMetadataToken(func()(string,string,error){return resolveSourceMetadata(path,0x80)})
+}
+
+func resolveSourceMetadata(path string,access uint32) (string,string,error) {
 	// Ordinary absolute DOS paths and local volume GUID paths are supported.
 	if !filepath.IsAbs(path) {return "","",fmt.Errorf("source path is not absolute")}
 	if strings.HasPrefix(path,`\\`) {
@@ -23,7 +32,7 @@ func resolveSource(path string) (string,string,error) {
 	}
 	p,err:=syscall.UTF16PtrFromString(path)
 	if err!=nil {return "","",err}
-	handle,err:=syscall.CreateFile(p,0,syscall.FILE_SHARE_READ|syscall.FILE_SHARE_WRITE|syscall.FILE_SHARE_DELETE,nil,syscall.OPEN_EXISTING,syscall.FILE_FLAG_BACKUP_SEMANTICS,0)
+	handle,err:=syscall.CreateFile(p,access,syscall.FILE_SHARE_READ|syscall.FILE_SHARE_WRITE|syscall.FILE_SHARE_DELETE,nil,syscall.OPEN_EXISTING,syscall.FILE_FLAG_BACKUP_SEMANTICS,0)
 	if err!=nil {return "","",fmt.Errorf("open source metadata %s: %w",path,err)}
 	defer syscall.CloseHandle(handle)
 	proc:=kernel.NewProc("GetFinalPathNameByHandleW")

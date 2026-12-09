@@ -46,3 +46,21 @@ RegistryKeyPermissionCheck.ReadWriteSubTree for the administrative DACL
 write handle only, preserving the explicit ReadPermissions | ChangePermissions
 native mask. Readback uses a separate read-only handle. No broader worker
 rights, registry value writes, or ownership changes. Native write retest pending.
+
+## Source metadata privilege
+
+DC16 native ACL provisioning passed with an explicit non-inherited
+QueryValues ACE. The next gMSA probe passed all ten independent checks,
+but the complete plan failed opening the configured NTDS database for
+metadata. Do not grant direct NTFS read permissions or modify NTDS ACLs.
+The worker first attempts ordinary zero-access metadata resolution; only
+ERROR_ACCESS_DENIED triggers a retry on a dedicated locked OS thread
+with a temporary impersonation token of its own process identity.
+Enable only the already assigned SeBackupPrivilege and require both a
+successful AdjustTokenPrivileges return and ERROR_SUCCESS. Retry with
+FILE_READ_ATTRIBUTES, FILE_FLAG_BACKUP_SEMANTICS and shared existing
+file open; query the resolved volume/path, never read file data. Revert
+and discard the thread; any failure refuses the plan. No SeRestorePrivilege,
+primary token changes, subprocess launch in the scope, or ACL changes.
+This remains a native acceptance candidate: existing privilege presence
+was confirmed, but the scoped retry must be validated on DC16.
