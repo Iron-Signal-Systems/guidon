@@ -31,13 +31,14 @@ func main() {
 		if err:=e.Encode(o);err!=nil {fmt.Fprintln(os.Stderr,err);os.Exit(1)}
 		return
 	}
-	if len(os.Args)>1 && (os.Args[1]=="install-plan-probe" || os.Args[1]=="service-plan") {
-		install:=os.Args[1]=="install-plan-probe"
-		p,err:=parsePlanOptions(os.Args[2:],install)
+	if len(os.Args)>1 && (os.Args[1]=="install-plan-probe" || os.Args[1]=="service-plan" || os.Args[1]=="install-lab-capture" || os.Args[1]=="service-lab-capture") {
+		install:=os.Args[1]=="install-plan-probe" || os.Args[1]=="install-lab-capture"
+		capture:=os.Args[1]=="install-lab-capture" || os.Args[1]=="service-lab-capture"
+		p,err:=parsePlanOptions(os.Args[2:],install,capture)
 		if err!=nil {fmt.Fprintln(os.Stderr,err);os.Exit(2)}
 		if install {err=installPlanService(p)} else {err=runPlanService(p)}
 		if err!=nil {fmt.Fprintln(os.Stderr,err);os.Exit(1)}
-		if install {fmt.Println("PLAN_PROBE_SERVICE_REGISTRATION_PASS")}
+		if install {if capture {fmt.Println("LAB_CAPTURE_SERVICE_REGISTERED_NOT_STARTED")} else {fmt.Println("PLAN_PROBE_SERVICE_REGISTRATION_PASS")}}
 		return
 	}
 	if len(os.Args)==4 && (os.Args[1]=="identity" || os.Args[1]=="service-probe") && os.Args[2]=="-expected-sid" {

@@ -18,12 +18,12 @@ import (
 type wbadminProcess struct { cmd *exec.Cmd; telemetry *captureTelemetry }
 
 func (p wbadminProcess) Start() error {
-	err:=p.cmd.Start()
-	if err==nil {_=p.telemetry.emit("native_process_started",p.cmd.Process.Pid)}
-	return err
+	return p.cmd.Start()
 }
 func (p wbadminProcess) PID() int {return p.cmd.Process.Pid}
 func (p wbadminProcess) Wait() (int,error) {
+	// executeRecordedCapture has attempted durable started evidence before Wait.
+	_=p.telemetry.emit("native_process_waiting",p.cmd.Process.Pid)
 	done:=make(chan struct{})
 	finished:=make(chan struct{})
 	go func(){
@@ -46,7 +46,7 @@ func (p wbadminProcess) Wait() (int,error) {
 }
 
 // runNativeCapture accepts only the verified live plan and its reserved
-// operation. No public capture entry point is enabled.
+// operation. Only the approved local lab service calls the integration.
 func runNativeCapture(plan CapturePlan,reservation *localReservation,output io.Writer) (nativeCaptureResult,error) {
 	r:=nativeCaptureResult{ExitCode:-1,State:"not_started"}
 	if output==nil || reservation==nil || reservation.last!=stageReserved || reservation.failed || reservation.operation==0 {

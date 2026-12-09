@@ -22,16 +22,25 @@ import (
 )
 
 const planServiceName = "GuidonRecoveryPlanProbe"
+const labCaptureServiceName = "GuidonLocalCaptureLab"
+
+func (p planOptions) serviceName() string {
+	if p.capture {return labCaptureServiceName}
+	return planServiceName
+}
 
 type planOptions struct {
 	sid, account, drive, volume string
 	minimum uint64
 	verifyState bool
 	verifyPolicy bool
+	capture bool
+	approval recovery.LabCaptureApproval
 }
 
-func parsePlanOptions(args []string,install bool) (planOptions,error) {
+func parsePlanOptions(args []string,install,capture bool) (planOptions,error) {
 	var p planOptions
+	p.capture=capture
 	f:=flag.NewFlagSet("plan-probe",flag.ContinueOnError)
 	f.StringVar(&p.sid,"expected-sid","","expected worker SID")
 	if install {f.StringVar(&p.account,"account","","domain gMSA")}
@@ -40,7 +49,16 @@ func parsePlanOptions(args []string,install bool) (planOptions,error) {
 	f.Uint64Var(&p.minimum,"minimum-free-gib",0,"minimum free GiB")
 	f.BoolVar(&p.verifyState,"verify-state",false,"inspect provisioned trust and persistent state")
 	f.BoolVar(&p.verifyPolicy,"verify-policy",false,"verify staged signed capture policy without executing")
+	if capture {
+		f.StringVar(&p.approval.OperationID,"approve-operation","","explicit reviewed operation UUIDv7")
+		f.StringVar(&p.approval.PolicySHA256,"approve-policy-sha256","","explicit reviewed policy digest")
+		f.StringVar(&p.approval.AuthorityPin,"approve-authority-pin","","explicit reviewed authority pin")
+	}
 	if err:=f.Parse(args);err!=nil {return p,err}
+	if capture {
+		if p.verifyPolicy || p.verifyState {return p,fmt.Errorf("capture and read-only probe modes are distinct")}
+		if err:=recovery.ValidateLabCaptureApproval(p.approval);err!=nil {return p,err}
+	}
 	if p.verifyPolicy && p.verifyState {return p,fmt.Errorf("verify-policy already includes state verification")}
 	if f.NArg()!=0 || p.minimum==0 || p.minimum>(1<<34)-1 || len(p.drive)!=2 ||
 		p.drive[0]<'A' || p.drive[0]>'Z' || p.drive[1]!=':' || len(p.volume)!=49 {
@@ -63,14 +81,15 @@ var (
 )
 
 func planServiceMain(argc,argv uintptr) uintptr {
-	name,_:=syscall.UTF16PtrFromString(planServiceName)
+	name,_:=syscall.UTF16PtrFromString(planConfig.serviceName())
 	handle,_,_:=serviceAPI.NewProc("RegisterServiceCtrlHandlerExW").Call(uintptr(unsafe.Pointer(name)),probeControlCallback,0)
 	runtime.KeepAlive(name)
 	if handle==0 {return 0}
 	if err:=setProbeStatus(handle,2,0);err!=nil {return 0}
 	if err:=setProbeStatus(handle,4,0);err!=nil {_=setProbeStatus(handle,1,2);return 0}
 	code:=uint32(0)
-	err:=executePlanProbe()
+	var err error
+	if planConfig.capture {err=executeLabCapture()} else {err=executePlanProbe()}
 	if err!=nil {
 		code=1
 		if logErr:=planEvent(1,err.Error());logErr!=nil {code=3}
@@ -155,7 +174,7 @@ func runPlanService(p planOptions) error {
 		if err:=serviceAPI.NewProc(n).Find();err!=nil {return err}
 	}
 	planConfig=p
-	name,err:=syscall.UTF16PtrFromString(planServiceName)
+	name,err:=syscall.UTF16PtrFromString(p.serviceName())
 	if err!=nil {return err}
 	table:=[2]serviceTableEntry{{Name:name,Main:planMainCallback},{}}
 	rc,_,e:=serviceAPI.NewProc("StartServiceCtrlDispatcherW").Call(uintptr(unsafe.Pointer(&table[0])))
@@ -191,9 +210,12 @@ func installPlanService(p planOptions) error {
 		if attr&syscall.FILE_ATTRIBUTE_REPARSE_POINT!=0 {return fmt.Errorf("reparse point in service executable path")}
 		if filepath.Dir(path)==path {break}
 	}
-	args:=[]string{exe,"service-plan","-expected-sid",p.sid,"-target",p.drive,"-volume-guid",p.volume,"-minimum-free-gib",strconv.FormatUint(p.minimum,10)}
+	verb:="service-plan"
+	if p.capture {verb="service-lab-capture"}
+	args:=[]string{exe,verb,"-expected-sid",p.sid,"-target",p.drive,"-volume-guid",p.volume,"-minimum-free-gib",strconv.FormatUint(p.minimum,10)}
 	if p.verifyState {args=append(args,"-verify-state")}
 	if p.verifyPolicy {args=append(args,"-verify-policy")}
+	if p.capture {args=append(args,"-approve-operation",p.approval.OperationID,"-approve-policy-sha256",p.approval.PolicySHA256,"-approve-authority-pin",p.approval.AuthorityPin)}
 	for i:=range args {args[i]=syscall.EscapeArg(args[i])}
 	binary,err:=syscall.UTF16PtrFromString(strings.Join(args," "))
 	if err!=nil {return err}
@@ -217,4 +239,30 @@ func installPlanService(p planOptions) error {
 	rc,_,e:=closeHandle.Call(service)
 	if rc==0 {return fmt.Errorf("service registered but CloseServiceHandle failed: %w",e)}
 	return nil
+}
+
+type captureEventWriter struct{}
+func (captureEventWriter) Write(b []byte) (int,error) {
+	if len(b)>4096 || !json.Valid(b) {return 0,fmt.Errorf("invalid bounded capture progress")}
+	if err:=planEvent(4,string(b));err!=nil {return 0,err}
+	return len(b),nil
+}
+
+func executeLabCapture() error {
+	p:=planConfig
+	// The same staged policy is checked again within RunApprovedLabCapture,
+	// before permanent claims and before launching any native process.
+	r,err:=recovery.RunApprovedLabCapture(p.sid,p.drive,p.volume,p.minimum<<30,p.approval,captureEventWriter{})
+	out:=struct {
+		OperationID string `json:"operation_id"`
+		Result any `json:"result"`
+		Error string `json:"error,omitempty"`
+	}{OperationID:p.approval.OperationID,Result:r}
+	if err!=nil {out.Error=err.Error();if len(out.Error)>4096 {out.Error=out.Error[:4096]}}
+	raw,e:=json.Marshal(out)
+	if e!=nil {return e}
+	kind:=uintptr(4)
+	if err!=nil {kind=1}
+	if e:=planEvent(kind,string(raw));e!=nil {return fmt.Errorf("capture result event: %v; capture error: %v",e,err)}
+	return err
 }

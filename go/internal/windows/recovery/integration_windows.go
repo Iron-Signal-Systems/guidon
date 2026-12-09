@@ -12,13 +12,16 @@ import (
 	"time"
 )
 
-// runStagedCaptureDraft is a dormant integration, not a service/CLI verb.
-// No production or lab activation until approval and native acceptance.
-func runStagedCaptureDraft(sid,drive,volume string,minimum uint64,output io.Writer) (r nativeCaptureResult,err error) {
+// RunApprovedLabCapture is the controlled local lab capture entry point.
+// The service installer/start is an explicit local administrator approval,
+// not production Recovery Authority or central Job authorization.
+func RunApprovedLabCapture(sid,drive,volume string,minimum uint64,approval LabCaptureApproval,output io.Writer) (r nativeCaptureResult,err error) {
 	r=nativeCaptureResult{ExitCode:-1,State:"not_started"}
 	if output==nil {return r,fmt.Errorf("output required")}
+	if err:=approval.validate();err!=nil {return r,err}
 	plan,obs,err:=InspectStagedCapturePolicy(sid,drive,volume,minimum)
 	if err!=nil {return r,err}
+	if err:=approval.matchValues(obs.OperationID,obs.PolicySHA256,obs.AuthorityPin);err!=nil {return r,err}
 	// Re-read the protected artifacts and require the same independently
 	// verified policy digest and authority pin as the earlier observation.
 	trust,err:=loadProvisionedTrust(sid)
@@ -59,5 +62,6 @@ func runStagedCaptureDraft(sid,drive,volume string,minimum uint64,output io.Writ
 	// Lifecycle remains exit-zero/catalog-unverified until reconciliation
 	// supports reading this additional evidence and independent integrity.
 	r.State=evidence.State
+	r.Catalog=&evidence
 	return r,nil
 }

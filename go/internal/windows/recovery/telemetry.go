@@ -16,6 +16,7 @@ import (
 // raw native output (which may contain paths). It is not percent complete.
 type captureTelemetry struct {
 	mu sync.Mutex
+	emitMu sync.Mutex
 	out io.Writer
 	operation string
 	now func() time.Time
@@ -50,12 +51,15 @@ func (t *captureTelemetry) Write(b []byte) (int,error) {
 }
 
 func (t *captureTelemetry) emit(stage string,pid int) error {
+	t.emitMu.Lock()
+	defer t.emitMu.Unlock()
 	t.mu.Lock()
-	defer t.mu.Unlock()
+	bytes:=t.bytes
+	t.mu.Unlock()
 	if pid>0 {t.pid=pid}
 	if t.err!=nil {return t.err}
 	at:=t.now()
-	p:=captureProgress{t.operation,stage,at,int64(at.Sub(t.started)/time.Second),t.pid,t.bytes}
+	p:=captureProgress{t.operation,stage,at,int64(at.Sub(t.started)/time.Second),t.pid,bytes}
 	b,err:=json.Marshal(p)
 	if err==nil {
 		b=append(b,'\n')

@@ -16,6 +16,7 @@ type nativeCaptureResult struct {
 	ProcessID int
 	ExitCode int
 	State string
+	Catalog *CatalogEvidence `json:"catalog,omitempty"`
 }
 
 type captureProcess interface {
@@ -28,7 +29,7 @@ type stageSink interface {
 	writeStage(captureStage,int,*int,time.Time) error
 }
 
-// executeRecordedCapture is intentionally called only by the dormant
+// executeRecordedCapture is called only by the reserved capture
 // integration. It never retries or releases an operation reservation.
 func executeRecordedCapture(process captureProcess,sink stageSink,now func() time.Time) (nativeCaptureResult,error) {
 	r:=nativeCaptureResult{ExitCode:-1,State:"not_started"}
