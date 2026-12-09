@@ -17,6 +17,8 @@ type Preflight struct {
 	ObservedUTC time.Time `json:"observed_utc"`
 	DomainGUID string `json:"domain_guid"`
 	Destination Target `json:"destination"`
+	DestinationLayout DiskLayout `json:"destination_layout"`
+	SourceDiskLayouts []DiskLayout `json:"observed_source_disk_layouts"`
 	ObservedSources []Target `json:"observed_source_volumes"`
 	MinimumAvailableBytes uint64 `json:"minimum_available_bytes"`
 	DestinationState string `json:"destination_state"`
@@ -55,6 +57,8 @@ func InspectDestination(drive string,minimum uint64) (Preflight,error) {
 		if !seen[key] {p.ObservedSources=append(p.ObservedSources,v);seen[key]=true}
 	}
 	if err:=checkSeparate(t,p.ObservedSources);err!=nil {return p,err}
+	p.DestinationLayout,p.SourceDiskLayouts,err=inspectCaptureLayouts(t,p.ObservedSources)
+	if err!=nil {return p,err}
 	p.ObservedUTC=time.Now().UTC()
 	p.DomainGUID=meta.Topology.Identity.DomainGUID
 	p.Destination=t
