@@ -31,3 +31,5 @@ jobs:
         run: go build -trimpath -o "$env:RUNNER_TEMP/guidon-ad.exe" ./cmd/guidon-ad
       - name: Build recovery worker
         run: go build -trimpath -o "$env:RUNNER_TEMP/guidon-recovery-worker.exe" ./cmd/guidon-recovery-worker
+      - name: Build administrative lab policy issuer
+        run: go build -trimpath -o "$env:RUNNER_TEMP/guidon-local-policy.exe" ./cmd/guidon-local-policy
