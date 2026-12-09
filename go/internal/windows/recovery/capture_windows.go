@@ -37,6 +37,9 @@ func runNativeCapture(drive,expectedVolume string,minimum uint64,output io.Write
 	// wbadmin supports volume GUID paths as destinations. Use the freshly observed
 	// volume identity, not a mutable drive letter.
 	args[2]="-backupTarget:"+p.Destination.VolumeGUID
+	include,err:=explicitSourceArgument(p.Destination.VolumeGUID,p.ObservedSources)
+	if err!=nil {return r,err}
+	args=append(args,include)
 	dir,err := backupSystemDirectory()
 	if err != nil { return r,err }
 	cmd := exec.Command(filepath.Join(dir,"wbadmin.exe"),args...)

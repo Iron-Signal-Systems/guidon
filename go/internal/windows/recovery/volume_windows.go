@@ -111,8 +111,13 @@ func inspectVolume(root string) (Target,error) {
 	runtime.KeepAlive(&t)
 	if rc==0 {return t,fmt.Errorf("GetDiskFreeSpaceExW: %w",e)}
 	t.Drive=root
-	t.VolumeGUID,err=volumeGUID(root)
-	if err!=nil {return t,err}
+	if strings.HasPrefix(root,`\\`) {
+		t.VolumeGUID,err=guidRoot(root)
+		if err!=nil || len(root)!=49 {return t,fmt.Errorf("invalid resolved volume root")}
+	} else {
+		t.VolumeGUID,err=volumeGUID(root)
+		if err!=nil {return t,err}
+	}
 	t.DiskNumber,err=singleDisk(t.VolumeGUID)
 	if err!=nil {return t,err}
 	return t,nil

@@ -6,6 +6,7 @@ package recovery
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -19,6 +20,7 @@ type Preflight struct {
 	Destination Target `json:"destination"`
 	DestinationLayout DiskLayout `json:"destination_layout"`
 	SourceDiskLayouts []DiskLayout `json:"observed_source_disk_layouts"`
+	SourceComponents []SourceComponent `json:"source_components"`
 	ObservedSources []Target `json:"observed_source_volumes"`
 	MinimumAvailableBytes uint64 `json:"minimum_available_bytes"`
 	DestinationState string `json:"destination_state"`
@@ -41,21 +43,36 @@ func InspectDestination(drive string,minimum uint64) (Preflight,error) {
 	if err!=nil {return p,err}
 	win,err:=windowsDirectory()
 	if err!=nil {return p,err}
-	paths:=[]string{win,meta.SYSVOLSubscription.RootPath}
-	for _,share:=range meta.Shares {paths=append(paths,share.Path)}
-	for _,v:=range meta.NTDSPaths {
-		if v.Kind!="REG_SZ" {return p,fmt.Errorf("unresolved NTDS path type %s",v.Kind)}
-		paths=append(paths,v.Value)
+	type componentPath struct { name, configured, actual string }
+	paths:=[]componentPath{{"windows",win,win},{"dfsr_sysvol_root",meta.SYSVOLSubscription.RootPath,meta.SYSVOLSubscription.RootPath}}
+	for _,share:=range meta.Shares {paths=append(paths,componentPath{"share_"+share.Name,share.Path,share.Path})}
+	for name,v:=range meta.NTDSPaths {
+		actual:=v.Value
+		switch v.Kind {
+		case "REG_SZ":
+		case "REG_EXPAND_SZ":
+			actual,err=expandSourcePath(v.Value)
+			if err!=nil {return p,fmt.Errorf("%s: %w",name,err)}
+		default: return p,fmt.Errorf("unresolved NTDS path type %s",v.Kind)
+		}
+		paths=append(paths,componentPath{"ntds_"+name,v.Value,actual})
 	}
-	seen:=map[string]bool{}
+	sort.Slice(paths,func(i,j int)bool{return paths[i].name<paths[j].name})
+	seen:=map[string]Target{}
 	for _,path:=range paths {
-		r,err:=pathVolume(path)
-		if err!=nil {return p,err}
-		v,err:=inspectVolume(r)
-		if err!=nil {return p,err}
-		key:=strings.ToLower(v.VolumeGUID)
-		if !seen[key] {p.ObservedSources=append(p.ObservedSources,v);seen[key]=true}
+		final,g,err:=resolveSource(path.actual)
+		if err!=nil {return p,fmt.Errorf("%s: %w",path.name,err)}
+		v,ok:=seen[g]
+		if !ok {
+			v,err=inspectVolume(g)
+			if err!=nil {return p,err}
+			if !strings.EqualFold(v.VolumeGUID,g) {return p,fmt.Errorf("resolved volume identity changed")}
+			seen[g]=v
+			p.ObservedSources=append(p.ObservedSources,v)
+		}
+		p.SourceComponents=append(p.SourceComponents,SourceComponent{Component:path.name,ConfiguredPath:path.configured,ResolvedPath:final,VolumeGUID:g,DiskNumber:v.DiskNumber})
 	}
+	sort.Slice(p.ObservedSources,func(i,j int)bool{return p.ObservedSources[i].VolumeGUID<p.ObservedSources[j].VolumeGUID})
 	if err:=checkSeparate(t,p.ObservedSources);err!=nil {return p,err}
 	p.DestinationLayout,p.SourceDiskLayouts,err=inspectCaptureLayouts(t,p.ObservedSources)
 	if err!=nil {return p,err}
