@@ -56,7 +56,9 @@ try {
     } finally { $key.Dispose() }
     if (-not $PSCmdlet.ShouldProcess("HKLM\$path","Grant only QueryValues to $WorkerSID on this key")) { return }
     $mask=[Security.AccessControl.RegistryRights]::ReadPermissions -bor [Security.AccessControl.RegistryRights]::ChangePermissions
-    $key=$base.OpenSubKey($path,[Microsoft.Win32.RegistryKeyPermissionCheck]::Default,$mask)
+    # Managed SetAccessControl requires a writable RegistryKey instance.
+    # The native access mask remains READ_CONTROL | WRITE_DAC only.
+    $key=$base.OpenSubKey($path,[Microsoft.Win32.RegistryKeyPermissionCheck]::ReadWriteSubTree,$mask)
     if ($null -eq $key) { throw 'NTDS Parameters unavailable; never create it' }
     try {
         $acl=$key.GetAccessControl($access)

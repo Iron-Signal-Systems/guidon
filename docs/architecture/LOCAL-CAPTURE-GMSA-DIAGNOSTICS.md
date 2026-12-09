@@ -39,3 +39,10 @@ separate read and change handles, a DACL comparison before modification
 and fresh readback. No key creation or ownership change. This is not an
 atomic compare-and-set; coordinate with other administrators. The ACL
 write itself and the subsequent gMSA plan still require native acceptance.
+
+DC16 subsequently opened the read/change security handle and read its DACL,
+but SetAccessControl rejected the managed read-only handle. Use
+RegistryKeyPermissionCheck.ReadWriteSubTree for the administrative DACL
+write handle only, preserving the explicit ReadPermissions | ChangePermissions
+native mask. Readback uses a separate read-only handle. No broader worker
+rights, registry value writes, or ownership changes. Native write retest pending.
