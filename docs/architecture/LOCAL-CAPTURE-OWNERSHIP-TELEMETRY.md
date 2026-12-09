@@ -39,3 +39,10 @@ This correction requires native revalidation; it does not provide an
 exclusive backup lock. Catalog and repeated plan checks passed on DC16:
 both unlettered system-reserved and Windows/AD volumes were observed in
 the manual safety catalog and required plan. No capture was performed.
+
+The first corrected DC16 query exited 1 without exposing provider stderr.
+Accept explicit empty-string job timestamps in addition to native null
+and minimum time representations. This is a compatibility hypothesis,
+not yet a verified diagnosis. Missing properties, nonempty strings and
+unexpected types still fail closed. Preserve bounded provider diagnostics
+(maximum 4096 input bytes plus truncation marker) for native investigation.

@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"strings"
+	"unicode/utf8"
 	"time"
 )
 
@@ -33,8 +35,8 @@ if ($j.Count -eq 1) {
     $type=[string]$j[0].JobType
     if ([string]::IsNullOrWhiteSpace($type)) { throw 'Empty JobType' }
     function Format-JobTime($value) {
-        if ($null -eq $value) { return 'none' }
-        if ($value -isnot [datetime]) { throw 'Invalid native job time type' }
+        if ($null -eq $value -or ($value -is [string] -and $value.Length -eq 0)) { return 'none' }
+        if ($value -isnot [datetime]) { throw ('Invalid native job time type: '+$value.GetType().FullName) }
         if ($value -eq [datetime]::MinValue -or $value -eq [datetime]::FromFileTimeUtc(0)) { return 'none' }
         return $value.ToUniversalTime().ToString('o',[Globalization.CultureInfo]::InvariantCulture)
     }
@@ -57,7 +59,19 @@ func InspectBackupOwnership() (BackupOwnershipObservation,error) {
 	cmd.WaitDelay=5*time.Second
 	var stdout,stderr boundedOutput
 	cmd.Stdout=&stdout;cmd.Stderr=&stderr
-	if err:=cmd.Run();err!=nil {return o,fmt.Errorf("WSB ownership query: %w",err)}
-	if stdout.overflow || stderr.overflow || stderr.buf.Len()!=0 {return o,fmt.Errorf("incomplete or diagnostic ownership output")}
+	if err:=cmd.Run();err!=nil {return o,fmt.Errorf("WSB ownership query: %w: %s",err,ownershipDiagnostic(&stderr))}
+	if stdout.overflow || stderr.overflow || stderr.buf.Len()!=0 {return o,fmt.Errorf("incomplete or diagnostic ownership output: %s",ownershipDiagnostic(&stderr))}
 	return decodeOwnership(stdout.buf.Bytes(),time.Now().UTC())
+}
+
+// Keep provider errors useful without allowing unbounded output in service events.
+func ownershipDiagnostic(b *boundedOutput) string {
+	raw:=b.buf.Bytes()
+	truncated:=b.overflow || len(raw)>4096
+	if len(raw)>4096 {raw=raw[:4096]}
+	message:=strings.TrimSpace(strings.ToValidUTF8(string(raw),"\uFFFD"))
+	if !utf8.ValidString(message) {return "invalid diagnostic encoding"}
+	if message=="" {message="no provider stderr"}
+	if truncated {message+=" [diagnostic truncated]"}
+	return message
 }
