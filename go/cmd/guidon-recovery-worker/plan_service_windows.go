@@ -27,6 +27,7 @@ type planOptions struct {
 	sid, account, drive, volume string
 	minimum uint64
 	verifyState bool
+	verifyPolicy bool
 }
 
 func parsePlanOptions(args []string,install bool) (planOptions,error) {
@@ -38,7 +39,9 @@ func parsePlanOptions(args []string,install bool) (planOptions,error) {
 	f.StringVar(&p.volume,"volume-guid","","expected destination volume GUID")
 	f.Uint64Var(&p.minimum,"minimum-free-gib",0,"minimum free GiB")
 	f.BoolVar(&p.verifyState,"verify-state",false,"inspect provisioned trust and persistent state")
+	f.BoolVar(&p.verifyPolicy,"verify-policy",false,"verify staged signed capture policy without executing")
 	if err:=f.Parse(args);err!=nil {return p,err}
+	if p.verifyPolicy && p.verifyState {return p,fmt.Errorf("verify-policy already includes state verification")}
 	if f.NArg()!=0 || p.minimum==0 || p.minimum>(1<<34)-1 || len(p.drive)!=2 ||
 		p.drive[0]<'A' || p.drive[0]>'Z' || p.drive[1]!=':' || len(p.volume)!=49 {
 		return p,fmt.Errorf("explicit canonical target, volume GUID and minimum required")
@@ -80,8 +83,16 @@ func executePlanProbe() error {
 	started:=time.Now().UTC()
 	i,err:=recovery.ObserveWorkerIdentity(planConfig.sid)
 	if err!=nil {return fmt.Errorf("identity: %w",err)}
-	p,err:=recovery.InspectCapturePlan(planConfig.drive,planConfig.minimum<<30)
-	if err!=nil {return fmt.Errorf("plan: %w",err)}
+	var p recovery.CapturePlan
+	var policy *recovery.PolicyObservation
+	if planConfig.verifyPolicy {
+		var o recovery.PolicyObservation
+		p,o,err=recovery.InspectStagedCapturePolicy(planConfig.sid,planConfig.drive,planConfig.volume,planConfig.minimum<<30)
+		policy=&o
+	} else {
+		p,err=recovery.InspectCapturePlan(planConfig.drive,planConfig.minimum<<30)
+	}
+	if err!=nil {return fmt.Errorf("plan or staged policy: %w",err)}
 	if !strings.EqualFold(p.Preflight.Destination.VolumeGUID,planConfig.volume) {
 		return fmt.Errorf("configured destination volume identity mismatch")
 	}
@@ -104,7 +115,8 @@ func executePlanProbe() error {
 		CaptureState string `json:"capture_state"`
 		PlanSHA256 string `json:"plan_sha256"`
 		State *recovery.StateObservation `json:"state,omitempty"`
-	}{started,p.ObservedUTC,os.Getpid(),i,p.Preflight.Destination,p.RequiredVolumes,p.ProviderState,p.CaptureState,p.PlanSHA256,state}
+		Policy *recovery.PolicyObservation `json:"policy,omitempty"`
+	}{started,p.ObservedUTC,os.Getpid(),i,p.Preflight.Destination,p.RequiredVolumes,p.ProviderState,p.CaptureState,p.PlanSHA256,state,policy}
 	b,err:=json.Marshal(summary)
 	if err!=nil {return err}
 	return planEvent(4,string(b))
@@ -170,6 +182,7 @@ func installPlanService(p planOptions) error {
 	}
 	args:=[]string{exe,"service-plan","-expected-sid",p.sid,"-target",p.drive,"-volume-guid",p.volume,"-minimum-free-gib",strconv.FormatUint(p.minimum,10)}
 	if p.verifyState {args=append(args,"-verify-state")}
+	if p.verifyPolicy {args=append(args,"-verify-policy")}
 	for i:=range args {args[i]=syscall.EscapeArg(args[i])}
 	binary,err:=syscall.UTF16PtrFromString(strings.Join(args," "))
 	if err!=nil {return err}

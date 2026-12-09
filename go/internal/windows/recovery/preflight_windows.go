@@ -16,6 +16,7 @@ import (
 // Preflight describes prospective storage, not full critical-volume coverage.
 type Preflight struct {
 	ObservedUTC time.Time `json:"observed_utc"`
+	Host string `json:"host"`
 	DomainGUID string `json:"domain_guid"`
 	Destination Target `json:"destination"`
 	DestinationLayout DiskLayout `json:"destination_layout"`
@@ -77,6 +78,8 @@ func InspectDestination(drive string,minimum uint64) (Preflight,error) {
 	p.DestinationLayout,p.SourceDiskLayouts,err=inspectCaptureLayouts(t,p.ObservedSources)
 	if err!=nil {return p,err}
 	p.ObservedUTC=time.Now().UTC()
+	p.Host=meta.Topology.Identity.Hostname
+	if !strings.Contains(p.Host,".") {p.Host+="."+meta.Topology.Identity.DomainDNS}
 	p.DomainGUID=meta.Topology.Identity.DomainGUID
 	p.Destination=t
 	p.MinimumAvailableBytes=minimum

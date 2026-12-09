@@ -93,11 +93,14 @@ func observeDestination(parent syscall.Handle,name string) (reservationRecord,[]
 // InspectCaptureState is a read-only service probe. It assumes no concurrent
 // administrative mutations or active capture; it does not acquire custody.
 func InspectCaptureState(expectedSID,diskID string) (StateObservation,error) {
-	s:=StateObservation{TargetDiskID:diskID,TargetState:"not_established"}
-	if !uuid(diskID,false) {return s,fmt.Errorf("invalid target disk GUID")}
 	pin,err:=InspectProvisionedCaptureTrust(expectedSID)
-	if err!=nil {return s,err}
-	s.AuthorityPin=pin
+	if err!=nil {return StateObservation{},err}
+	return inspectCaptureState(expectedSID,diskID,pin)
+}
+
+func inspectCaptureState(expectedSID,diskID,pin string) (StateObservation,error) {
+	s:=StateObservation{TargetDiskID:diskID,TargetState:"not_established",AuthorityPin:pin}
+	if !uuid(diskID,false) {return s,fmt.Errorf("invalid target disk GUID")}
 	ops,err:=openProtectedRegistry(captureStateRegistry+`\Operations`,stateSDDL(expectedSID),syscall.KEY_ENUMERATE_SUB_KEYS|syscall.KEY_QUERY_VALUE)
 	if err!=nil {return s,err}
 	defer syscall.RegCloseKey(ops)

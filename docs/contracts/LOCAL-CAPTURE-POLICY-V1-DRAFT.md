@@ -14,7 +14,7 @@ are bounded to 8192 bytes and reject unknown/duplicate fields, nested values,
 non-ASCII scalars and malformed encodings. Signature verification checks the
 exact original bytes, purpose, key identity and time.
 
-The verifier is not exposed by the worker service and does not confer
+The verifier is exposed only by the read-only plan service probe and does not confer
 authorization. Required before activation: approve this draft and the local
 profile; establish protected trust-anchor provisioning and ACLs; bind the
 verified policy to the local service token and destination observations;
@@ -49,3 +49,19 @@ administrator-controlled deployment configuration, never from the policy or
 its signature envelope. The helper checks the pin; trusted native
 provisioning, ACLs and worker activation are still pending. No execution
 entry point is introduced and no new authorization is established.
+
+The initial draft accepts one administrator-staged policy pair under the
+protected LocalCapture Policy registry key. Store exact bounded binary
+Payload and Signature values. No secret or private key belongs in these
+artifacts; this is a local capture policy, not a centralized Job body.
+Stage only on a stopped worker with no concurrent administrator, refuse
+overwrite, and require exact native ACL verification. Policy replacement
+and retention semantics are not implemented. The verify-policy probe
+checks the pinned key, exact signature, actual gMSA, discovered host FQDN,
+domain, complete observed plan digest, configured destination and capacity,
+local claim state, and expiry again after observation. Successful output
+is draft_not_approved_for_execution. No reservation or launch is performed.
+The staging script requires native acceptance, including partial provisioning
+and actual worker permissions. Registry enumeration is not an atomic
+authorization transaction. The execution path must still acquire a claim
+and revalidate before launch; external WSB ownership remains unestablished.
