@@ -29,15 +29,9 @@ type localReservation struct {
 	failed bool
 }
 
-func openStateParent(name string) (syscall.Handle,error) {
-	var key syscall.Handle
-	path,err:=syscall.UTF16PtrFromString(captureStateRegistry+`\`+name)
-	if err!=nil {return 0,err}
-	// Do not create the root or provision ACLs at execution time.
-	if err:=syscall.RegOpenKeyEx(syscall.HKEY_LOCAL_MACHINE,path,0,syscall.KEY_CREATE_SUB_KEY|syscall.KEY_QUERY_VALUE|key64View,&key);err!=nil {
-		return 0,fmt.Errorf("pre-provisioned capture state %s: %w",name,err)
-	}
-	return key,nil
+func openStateParent(name,sid string) (syscall.Handle,error) {
+	if err:=canonicalSID(sid);err!=nil {return 0,err}
+	return openProtectedRegistry(captureStateRegistry+`\`+name,stateSDDL(sid),syscall.KEY_CREATE_SUB_KEY|syscall.KEY_QUERY_VALUE)
 }
 
 // createStateKey creates a new nonvolatile key and writes one binary record.
@@ -80,10 +74,10 @@ func reserveLocalCapture(p CapturePolicy,policySHA,diskID string,now time.Time) 
 	if err!=nil {return nil,err}
 	b,err:=json.Marshal(r)
 	if err!=nil {return nil,err}
-	ops,err:=openStateParent("Operations")
+	ops,err:=openStateParent("Operations",p.WorkerSID)
 	if err!=nil {return nil,err}
 	defer syscall.RegCloseKey(ops)
-	dest,err:=openStateParent("Destinations")
+	dest,err:=openStateParent("Destinations",p.WorkerSID)
 	if err!=nil {return nil,err}
 	defer syscall.RegCloseKey(dest)
 	// Consume the operation ID before attempting disk custody. A conflict

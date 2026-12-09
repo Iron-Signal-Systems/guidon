@@ -10,51 +10,52 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strings"
-	"syscall"
+		"syscall"
 	"time"
 	"unsafe"
 )
 
-type nativeCaptureResult struct {
-	StartedUTC time.Time
-	FinishedUTC time.Time
-	ExitCode int
-	State string
+type wbadminProcess struct { cmd *exec.Cmd }
+
+func (p wbadminProcess) Start() error {return p.cmd.Start()}
+func (p wbadminProcess) PID() int {return p.cmd.Process.Pid}
+func (p wbadminProcess) Wait() (int,error) {
+	err:=p.cmd.Wait()
+	if p.cmd.ProcessState==nil {return -1,err}
+	return p.cmd.ProcessState.ExitCode(),err
 }
 
-// runNativeCapture is intentionally unreachable from the CLI/service probe.
-// Critical volume validation, exclusive custody and authorization must be
-// established before wiring it into the worker.
-func runNativeCapture(drive,expectedVolume string,minimum uint64,output io.Writer) (nativeCaptureResult,error) {
-	r := nativeCaptureResult{ExitCode:-1,State:"not_started"}
-	if output == nil || expectedVolume == "" { return r,fmt.Errorf("volume binding and output sink required") }
-	p,err := InspectDestination(drive,minimum)
-	if err != nil { return r,err }
-	if !strings.EqualFold(p.Destination.VolumeGUID,expectedVolume) { return r,fmt.Errorf("destination identity changed") }
-	args,err := captureArgs(drive)
-	if err != nil { return r,err }
-	// wbadmin supports volume GUID paths as destinations. Use the freshly observed
-	// volume identity, not a mutable drive letter.
-	args[2]="-backupTarget:"+p.Destination.VolumeGUID
-	include,err:=explicitSourceArgument(p.Destination.VolumeGUID,p.ObservedSources)
+// runNativeCapture accepts only the verified live plan and its reserved
+// operation. No public capture entry point is enabled.
+func runNativeCapture(plan CapturePlan,reservation *localReservation,output io.Writer) (nativeCaptureResult,error) {
+	r:=nativeCaptureResult{ExitCode:-1,State:"not_started"}
+	if output==nil || reservation==nil || reservation.last!=stageReserved || reservation.failed || reservation.operation==0 {
+		return r,fmt.Errorf("verified destination reservation and output required")
+	}
+	p:=plan.Preflight
+	g,err:=guidRoot(p.Destination.VolumeGUID)
+	if err!=nil || g!=reservation.record.DestinationGUID ||
+		p.DestinationLayout.DiskID!=reservation.record.DestinationDiskID ||
+		plan.PlanSHA256!=reservation.record.PlanSHA256 {
+		return r,fmt.Errorf("capture plan differs from reservation")
+	}
+	root:=p.Destination.Drive
+	if len(root)!=3 {return r,fmt.Errorf("invalid observed destination drive")}
+	args,err:=captureArgs(root[:2])
+	if err!=nil {return r,err}
+	args[2]="-backupTarget:"+g
+	// The explicit list covers AD source volumes; -allCritical covers the
+	// Windows provider list including EFI/unlettered system volumes.
+	include,err:=explicitSourceArgument(g,p.ObservedSources)
 	if err!=nil {return r,err}
 	args=append(args,include)
-	dir,err := backupSystemDirectory()
-	if err != nil { return r,err }
-	cmd := exec.Command(filepath.Join(dir,"wbadmin.exe"),args...)
-	cmd.Dir = dir
-	cmd.Stdout = output
-	cmd.Stderr = output
-	r.StartedUTC = time.Now().UTC()
-	if err := cmd.Start(); err != nil { return r,fmt.Errorf("start native backup: %w",err) }
-	r.State = "native_process_started"
-	err = cmd.Wait()
-	r.FinishedUTC = time.Now().UTC()
-	r.ExitCode = cmd.ProcessState.ExitCode()
-	if err != nil { r.State = "native_process_failed_or_interrupted"; return r,fmt.Errorf("native backup process: %w",err) }
-	r.State = "native_process_exit_zero_catalog_unverified"
-	return r,nil
+	dir,err:=backupSystemDirectory()
+	if err!=nil {return r,err}
+	cmd:=exec.Command(filepath.Join(dir,"wbadmin.exe"),args...)
+	cmd.Dir=dir
+	cmd.Stdout=output
+	cmd.Stderr=output
+	return executeRecordedCapture(wbadminProcess{cmd},reservation,func() time.Time{return time.Now().UTC()})
 }
 
 func backupSystemDirectory() (string,error) {
