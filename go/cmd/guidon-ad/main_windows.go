@@ -14,7 +14,7 @@ import (
 
 func main() {
 	if len(os.Args) != 2 {
-		fmt.Fprintln(os.Stderr, "usage: guidon-ad discover|topology")
+		fmt.Fprintln(os.Stderr, "usage: guidon-ad discover|topology|metadata")
 		os.Exit(2)
 	}
 	var result any
@@ -24,8 +24,10 @@ func main() {
 		result,err=ad.DiscoverLocal()
 	case "topology":
 		result,err=ad.DiscoverTopology()
+	case "metadata":
+		result,err=ad.DiscoverRecoveryMetadata()
 	default:
-		fmt.Fprintln(os.Stderr, "usage: guidon-ad discover|topology")
+		fmt.Fprintln(os.Stderr, "usage: guidon-ad discover|topology|metadata")
 		os.Exit(2)
 	}
 	if err != nil {
