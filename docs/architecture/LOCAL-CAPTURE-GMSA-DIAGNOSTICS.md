@@ -30,3 +30,12 @@ Effective rights and group-derived permissions are separate from this
 explicit ACE. The service must independently revalidate the full plan.
 Native path resolution of NTDS files is still untested under the gMSA
 because the original plan stopped at registry access. No capture enabled.
+
+The DC16 PowerShell registry provider Get-Acl reported the existing key
+as missing. Native reg query and explicit 64-bit .NET RegistryKey opens
+with QueryValues, ReadPermissions and ChangePermissions each succeeded.
+Provisioning now uses that interface with only the requested ACL section,
+separate read and change handles, a DACL comparison before modification
+and fresh readback. No key creation or ownership change. This is not an
+atomic compare-and-set; coordinate with other administrators. The ACL
+write itself and the subsequent gMSA plan still require native acceptance.

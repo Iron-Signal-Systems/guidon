@@ -18,10 +18,9 @@ $sid=[Security.Principal.SecurityIdentifier]::new($WorkerSID)
 if ($sid.Value -cne $WorkerSID) { throw 'Canonical SID required' }
 $account=Get-ADServiceAccount -Identity $sid.Value
 if ($account.SID.Value -cne $sid.Value -or $account.ObjectClass -ne 'msDS-GroupManagedServiceAccount') { throw 'Exact gMSA required' }
-if (-not (Test-ADServiceAccount -Identity $account)) { throw 'gMSA not usable on this host' }
+if (-not (Test-ADServiceAccount -Identity $account.SamAccountName)) { throw 'gMSA not usable on this host' }
 
-$key='HKLM:\SYSTEM\CurrentControlSet\Services\NTDS\Parameters'
-$acl=Get-Acl -LiteralPath $key
+$path='SYSTEM\CurrentControlSet\Services\NTDS\Parameters'
 $rights=[Security.AccessControl.RegistryRights]::QueryValues
 $inherit=[Security.AccessControl.InheritanceFlags]::None
 $prop=[Security.AccessControl.PropagationFlags]::None
@@ -37,19 +36,42 @@ function Test-ExactRule($rule) {
      $rule.AccessControlType -eq $allow -and
      -not $rule.IsInherited)
 }
-$existing=@(Get-WorkerRules $acl)
-if ($existing.Count -gt 0) {
-    if ($existing.Count -ne 1 -or -not (Test-ExactRule $existing[0])) {
-        throw 'Existing worker-specific ACE differs; review without automatic repair'
-    }
-    Write-Output 'NTDS_QUERY_VALUES_ACE_ALREADY_PRESENT'
-    return
-}
-if (-not $PSCmdlet.ShouldProcess($key,"Grant only QueryValues to $WorkerSID on this key")) { return }
-$rule=[Security.AccessControl.RegistryAccessRule]::new($sid,$rights,$inherit,$prop,$allow)
-$acl.AddAccessRule($rule)
-Set-Acl -LiteralPath $key -AclObject $acl
-$verified=@(Get-WorkerRules (Get-Acl -LiteralPath $key))
-if ($verified.Count -ne 1 -or -not (Test-ExactRule $verified[0])) { throw 'Exact ACE verification failed; review the applied ACL' }
-$verified | Format-List IdentityReference,RegistryRights,InheritanceFlags,PropagationFlags,AccessControlType,IsInherited
-Write-Output 'NTDS_QUERY_VALUES_ACE_PROVISIONED_NATIVE_WORKER_RETEST_REQUIRED'
+$base=[Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine,[Microsoft.Win32.RegistryView]::Registry64)
+try {
+    $access=[Security.AccessControl.AccessControlSections]::Access
+    $key=$base.OpenSubKey($path,[Microsoft.Win32.RegistryKeyPermissionCheck]::Default,[Security.AccessControl.RegistryRights]::ReadPermissions)
+    if ($null -eq $key) { throw 'NTDS Parameters unavailable; never create it' }
+    try {
+        $acl=$key.GetAccessControl($access)
+        $existing=@(Get-WorkerRules $acl)
+        if ($existing.Count -gt 0) {
+            if ($existing.Count -ne 1 -or -not (Test-ExactRule $existing[0])) {
+                throw 'Existing worker-specific ACE differs; review without automatic repair'
+            }
+            Write-Output 'NTDS_QUERY_VALUES_ACE_ALREADY_PRESENT'
+            return
+        }
+        $before=$acl.GetSecurityDescriptorSddlForm($access)
+        Write-Output "Original DACL: $before"
+    } finally { $key.Dispose() }
+    if (-not $PSCmdlet.ShouldProcess("HKLM\$path","Grant only QueryValues to $WorkerSID on this key")) { return }
+    $mask=[Security.AccessControl.RegistryRights]::ReadPermissions -bor [Security.AccessControl.RegistryRights]::ChangePermissions
+    $key=$base.OpenSubKey($path,[Microsoft.Win32.RegistryKeyPermissionCheck]::Default,$mask)
+    if ($null -eq $key) { throw 'NTDS Parameters unavailable; never create it' }
+    try {
+        $acl=$key.GetAccessControl($access)
+        if ($acl.GetSecurityDescriptorSddlForm($access) -cne $before) { throw 'DACL changed during provisioning; refuse' }
+        $rule=[Security.AccessControl.RegistryAccessRule]::new($sid,$rights,$inherit,$prop,$allow)
+        $acl.AddAccessRule($rule)
+        $key.SetAccessControl($acl)
+        $key.Flush()
+    } finally { $key.Dispose() }
+    $key=$base.OpenSubKey($path,[Microsoft.Win32.RegistryKeyPermissionCheck]::Default,[Security.AccessControl.RegistryRights]::ReadPermissions)
+    if ($null -eq $key) { throw 'Cannot reopen NTDS Parameters for verification' }
+    try {
+        $verified=@(Get-WorkerRules ($key.GetAccessControl($access)))
+        if ($verified.Count -ne 1 -or -not (Test-ExactRule $verified[0])) { throw 'Exact ACE verification failed; review the applied ACL' }
+        $verified | Format-List IdentityReference,RegistryRights,InheritanceFlags,PropagationFlags,AccessControlType,IsInherited
+        Write-Output 'NTDS_QUERY_VALUES_ACE_PROVISIONED_NATIVE_WORKER_RETEST_REQUIRED'
+    } finally { $key.Dispose() }
+} finally { $base.Dispose() }
