@@ -30,3 +30,10 @@ telemetry emission lock. Event log calls remain synchronous and are not
 a hard real-time guarantee; the OS can interrupt the process.
 No exclusive OS-wide WSB lock is established. No production release
 or forest recovery certification. Native execution and crash tests remain.
+
+DC16 first registration attempt was refused by SCM because the installer
+still used the existing plan probe name. The event writer also retained
+that probe source. Registration, display name, command verb, dispatcher,
+handler and event source now derive from one mode-specific definition.
+The original probe remains installed. Failed registration did not run
+capture or consume its operation. Native registration retest required.

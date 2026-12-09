@@ -24,10 +24,18 @@ import (
 const planServiceName = "GuidonRecoveryPlanProbe"
 const labCaptureServiceName = "GuidonLocalCaptureLab"
 
-func (p planOptions) serviceName() string {
-	if p.capture {return labCaptureServiceName}
-	return planServiceName
+type serviceDefinition struct {
+	name, display, verb string
 }
+
+// One definition supplies the SCM registration, dispatcher, handler and
+// event source. The two modes must never share their service identity.
+func (p planOptions) serviceDefinition() serviceDefinition {
+	if p.capture {return serviceDefinition{labCaptureServiceName,"Guidon Local Capture Lab","service-lab-capture"}}
+	return serviceDefinition{planServiceName,"Guidon Recovery Plan Probe","service-plan"}
+}
+
+func (p planOptions) serviceName() string {return p.serviceDefinition().name}
 
 type planOptions struct {
 	sid, account, drive, volume string
@@ -154,7 +162,7 @@ func executePlanProbe() error {
 
 func planEvent(kind uintptr,message string) error {
 	if len(message)>24000 {return fmt.Errorf("plan event exceeds bounded message size")}
-	name,_:=syscall.UTF16PtrFromString(planServiceName)
+	name,_:=syscall.UTF16PtrFromString(planConfig.serviceName())
 	handle,_,e:=serviceAPI.NewProc("RegisterEventSourceW").Call(0,uintptr(unsafe.Pointer(name)))
 	runtime.KeepAlive(name)
 	if handle==0 {return fmt.Errorf("RegisterEventSourceW: %w",e)}
@@ -210,17 +218,16 @@ func installPlanService(p planOptions) error {
 		if attr&syscall.FILE_ATTRIBUTE_REPARSE_POINT!=0 {return fmt.Errorf("reparse point in service executable path")}
 		if filepath.Dir(path)==path {break}
 	}
-	verb:="service-plan"
-	if p.capture {verb="service-lab-capture"}
-	args:=[]string{exe,verb,"-expected-sid",p.sid,"-target",p.drive,"-volume-guid",p.volume,"-minimum-free-gib",strconv.FormatUint(p.minimum,10)}
+	definition:=p.serviceDefinition()
+	args:=[]string{exe,definition.verb,"-expected-sid",p.sid,"-target",p.drive,"-volume-guid",p.volume,"-minimum-free-gib",strconv.FormatUint(p.minimum,10)}
 	if p.verifyState {args=append(args,"-verify-state")}
 	if p.verifyPolicy {args=append(args,"-verify-policy")}
 	if p.capture {args=append(args,"-approve-operation",p.approval.OperationID,"-approve-policy-sha256",p.approval.PolicySHA256,"-approve-authority-pin",p.approval.AuthorityPin)}
 	for i:=range args {args[i]=syscall.EscapeArg(args[i])}
 	binary,err:=syscall.UTF16PtrFromString(strings.Join(args," "))
 	if err!=nil {return err}
-	name,_:=syscall.UTF16PtrFromString(planServiceName)
-	display,_:=syscall.UTF16PtrFromString("Guidon Recovery Plan Probe")
+	name,_:=syscall.UTF16PtrFromString(definition.name)
+	display,_:=syscall.UTF16PtrFromString(definition.display)
 	account,err:=syscall.UTF16PtrFromString(p.account)
 	if err!=nil {return err}
 	for _,n:=range []string{"OpenSCManagerW","CreateServiceW","CloseServiceHandle"} {
@@ -235,7 +242,7 @@ func installPlanService(p planOptions) error {
 	runtime.KeepAlive(display)
 	runtime.KeepAlive(binary)
 	runtime.KeepAlive(account)
-	if service==0 {return fmt.Errorf("CreateServiceW: %w",e)}
+	if service==0 {return fmt.Errorf("CreateServiceW %s: %w",definition.name,e)}
 	rc,_,e:=closeHandle.Call(service)
 	if rc==0 {return fmt.Errorf("service registered but CloseServiceHandle failed: %w",e)}
 	return nil
