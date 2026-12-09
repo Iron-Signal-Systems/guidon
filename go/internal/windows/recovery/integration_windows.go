@@ -5,7 +5,9 @@
 package recovery
 
 import (
+	"encoding/json"
 	"fmt"
+	"syscall"
 	"io"
 	"time"
 )
@@ -37,5 +39,19 @@ func runStagedCaptureDraft(sid,drive,volume string,minimum uint64,output io.Writ
 	f:=PreflightBinding{DomainGUID:fresh.Preflight.DomainGUID,VolumeGUID:fresh.Preflight.Destination.VolumeGUID,Drive:drive,Minimum:minimum,PlanSHA256:fresh.PlanSHA256}
 	if err:=matchPreflight(p,fresh.Preflight.Host,sid,f);err!=nil {return r,err}
 	if err:=p.validate(time.Now().UTC());err!=nil {return r,err}
-	return runNativeCapture(fresh,res,output)
+	r,err=runNativeCapture(fresh,res,output)
+	if err!=nil {return r,err}
+	catalog,err:=InspectLocalCatalog(drive,volume)
+	if err!=nil {return r,fmt.Errorf("catalog observation: %w",err)}
+	evidence,err:=verifyCatalog(res.record,fresh.RequiredVolumes,r,catalog)
+	if err!=nil {return r,err}
+	raw,err:=json.Marshal(evidence)
+	if err!=nil {return r,err}
+	k,err:=createStateKey(res.operation,"catalog_evidence",raw)
+	if err!=nil {return r,err}
+	if err:=syscall.RegCloseKey(k);err!=nil {return r,err}
+	// Lifecycle remains exit-zero/catalog-unverified until reconciliation
+	// supports reading this additional evidence and independent integrity.
+	r.State=evidence.State
+	return r,nil
 }

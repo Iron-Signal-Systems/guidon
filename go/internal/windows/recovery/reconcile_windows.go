@@ -6,6 +6,7 @@ package recovery
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"sort"
 	"syscall"
@@ -59,9 +60,10 @@ func observeOperation(parent syscall.Handle,name string) (operationObservation,e
 	if err!=nil {return o,err}
 	o.record,err=decodeReservation(o.raw)
 	if err!=nil || o.record.OperationID!=name {return o,fmt.Errorf("invalid operation record %s",name)}
-	names,err:=stateNames(k,6)
+	names,err:=stateNames(k,7)
 	if err!=nil {return o,err}
 	stages:=map[captureStage]stageRecord{}
+	var catalogRaw []byte
 	for _,n:=range names {
 		child,err:=openStateChild(k,n)
 		if err!=nil {return o,err}
@@ -69,12 +71,27 @@ func observeOperation(parent syscall.Handle,name string) (operationObservation,e
 		nested,enumErr:=stateNames(child,0)
 		closeErr:=syscall.RegCloseKey(child)
 		if readErr!=nil || enumErr!=nil || closeErr!=nil || len(nested)!=0 {return o,fmt.Errorf("invalid stage key %s",n)}
+		if n=="catalog_evidence" {catalogRaw=raw;continue}
 		s,err:=decodeStage(raw)
 		if err!=nil || string(s.Stage)!=n {return o,fmt.Errorf("invalid stage record %s",n)}
 		stages[s.Stage]=s
 	}
 	o.last,err=reconcileStages(o.record,stages)
-	return o,err
+	if err!=nil {return o,err}
+	if catalogRaw!=nil {
+		if o.last!=stageExitZero {return o,fmt.Errorf("catalog evidence without native exit zero")}
+		var e CatalogEvidence
+		if err:=json.Unmarshal(catalogRaw,&e);err!=nil {return o,err}
+		canonical,err:=json.Marshal(e)
+		if err!=nil || !bytes.Equal(canonical,catalogRaw) ||
+			e.OperationID!=o.record.OperationID || e.PlanSHA256!=o.record.PlanSHA256 ||
+			e.DestinationGUID!=o.record.DestinationGUID || e.DestinationDiskID!=o.record.DestinationDiskID ||
+			e.State!="catalog_scope_matches_integrity_unverified" || e.Coverage.State!="volume_set_matches" ||
+			len(e.Coverage.Missing)!=0 || len(e.Coverage.Unexpected)!=0 ||
+			e.ObservedUTC.Before(stages[stageExitZero].ObservedUTC) {return o,fmt.Errorf("invalid catalog evidence binding")}
+		// Do not elevate startup state from catalog evidence alone.
+	}
+	return o,nil
 }
 
 func observeDestination(parent syscall.Handle,name string) (reservationRecord,[]byte,error) {

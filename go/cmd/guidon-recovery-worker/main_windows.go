@@ -14,6 +14,17 @@ import (
 )
 
 func main() {
+	if len(os.Args)>1 && os.Args[1]=="catalog" {
+		f:=flag.NewFlagSet("catalog",flag.ContinueOnError)
+		drive:=f.String("target","","local backup destination")
+		volume:=f.String("volume-guid","","expected local volume GUID")
+		if err:=f.Parse(os.Args[2:]);err!=nil || f.NArg()!=0 {os.Exit(2)}
+		o,err:=recovery.InspectLocalCatalog(*drive,*volume)
+		if err!=nil {fmt.Fprintln(os.Stderr,err);os.Exit(1)}
+		e:=json.NewEncoder(os.Stdout);e.SetIndent("","  ")
+		if err:=e.Encode(o);err!=nil {fmt.Fprintln(os.Stderr,err);os.Exit(1)}
+		return
+	}
 	if len(os.Args)>1 && (os.Args[1]=="install-plan-probe" || os.Args[1]=="service-plan") {
 		install:=os.Args[1]=="install-plan-probe"
 		p,err:=parsePlanOptions(os.Args[2:],install)
