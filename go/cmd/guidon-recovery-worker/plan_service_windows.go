@@ -26,6 +26,7 @@ const planServiceName = "GuidonRecoveryPlanProbe"
 type planOptions struct {
 	sid, account, drive, volume string
 	minimum uint64
+	verifyState bool
 }
 
 func parsePlanOptions(args []string,install bool) (planOptions,error) {
@@ -36,6 +37,7 @@ func parsePlanOptions(args []string,install bool) (planOptions,error) {
 	f.StringVar(&p.drive,"target","","destination drive")
 	f.StringVar(&p.volume,"volume-guid","","expected destination volume GUID")
 	f.Uint64Var(&p.minimum,"minimum-free-gib",0,"minimum free GiB")
+	f.BoolVar(&p.verifyState,"verify-state",false,"inspect provisioned trust and persistent state")
 	if err:=f.Parse(args);err!=nil {return p,err}
 	if f.NArg()!=0 || p.minimum==0 || p.minimum>(1<<34)-1 || len(p.drive)!=2 ||
 		p.drive[0]<'A' || p.drive[0]>'Z' || p.drive[1]!=':' || len(p.volume)!=49 {
@@ -83,6 +85,13 @@ func executePlanProbe() error {
 	if !strings.EqualFold(p.Preflight.Destination.VolumeGUID,planConfig.volume) {
 		return fmt.Errorf("configured destination volume identity mismatch")
 	}
+	var state *recovery.StateObservation
+	if planConfig.verifyState {
+		s,err:=recovery.InspectCaptureState(planConfig.sid,p.Preflight.DestinationLayout.DiskID)
+		if err!=nil {return fmt.Errorf("state: %w",err)}
+		if s.InconsistentCount!=0 {return fmt.Errorf("persistent state inconsistent: %d holds",s.InconsistentCount)}
+		state=&s
+	}
 	// Report bounded evidence without publishing directory object names or paths.
 	summary:=struct {
 		StartedUTC time.Time `json:"started_utc"`
@@ -94,7 +103,8 @@ func executePlanProbe() error {
 		ProviderState string `json:"provider_state"`
 		CaptureState string `json:"capture_state"`
 		PlanSHA256 string `json:"plan_sha256"`
-	}{started,p.ObservedUTC,os.Getpid(),i,p.Preflight.Destination,p.RequiredVolumes,p.ProviderState,p.CaptureState,p.PlanSHA256}
+		State *recovery.StateObservation `json:"state,omitempty"`
+	}{started,p.ObservedUTC,os.Getpid(),i,p.Preflight.Destination,p.RequiredVolumes,p.ProviderState,p.CaptureState,p.PlanSHA256,state}
 	b,err:=json.Marshal(summary)
 	if err!=nil {return err}
 	return planEvent(4,string(b))
@@ -159,6 +169,7 @@ func installPlanService(p planOptions) error {
 		if filepath.Dir(path)==path {break}
 	}
 	args:=[]string{exe,"service-plan","-expected-sid",p.sid,"-target",p.drive,"-volume-guid",p.volume,"-minimum-free-gib",strconv.FormatUint(p.minimum,10)}
+	if p.verifyState {args=append(args,"-verify-state")}
 	for i:=range args {args[i]=syscall.EscapeArg(args[i])}
 	binary,err:=syscall.UTF16PtrFromString(strings.Join(args," "))
 	if err!=nil {return err}
