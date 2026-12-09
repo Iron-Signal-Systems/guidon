@@ -15,12 +15,32 @@ import (
 	"unsafe"
 )
 
-type wbadminProcess struct { cmd *exec.Cmd }
+type wbadminProcess struct { cmd *exec.Cmd; telemetry *captureTelemetry }
 
-func (p wbadminProcess) Start() error {return p.cmd.Start()}
+func (p wbadminProcess) Start() error {
+	err:=p.cmd.Start()
+	if err==nil {_=p.telemetry.emit("native_process_started",p.cmd.Process.Pid)}
+	return err
+}
 func (p wbadminProcess) PID() int {return p.cmd.Process.Pid}
 func (p wbadminProcess) Wait() (int,error) {
+	done:=make(chan struct{})
+	finished:=make(chan struct{})
+	go func(){
+		defer close(finished)
+		ticker:=time.NewTicker(30*time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-done:return
+			case <-ticker.C:_=p.telemetry.emit("native_process_waiting",0)
+			}
+		}
+	}()
 	err:=p.cmd.Wait()
+	close(done)
+	<-finished
+	_=p.telemetry.emit("native_process_wait_returned",0)
 	if p.cmd.ProcessState==nil {return -1,err}
 	return p.cmd.ProcessState.ExitCode(),err
 }
@@ -53,9 +73,14 @@ func runNativeCapture(plan CapturePlan,reservation *localReservation,output io.W
 	if err!=nil {return r,err}
 	cmd:=exec.Command(filepath.Join(dir,"wbadmin.exe"),args...)
 	cmd.Dir=dir
-	cmd.Stdout=output
-	cmd.Stderr=output
-	return executeRecordedCapture(wbadminProcess{cmd},reservation,func() time.Time{return time.Now().UTC()})
+	telemetry:=newCaptureTelemetry(output,reservation.record.OperationID)
+	if err:=telemetry.emit("native_capture_prepared",0);err!=nil {return r,err}
+	cmd.Stdout=telemetry
+	cmd.Stderr=telemetry
+	r,err=executeRecordedCapture(wbadminProcess{cmd,telemetry},reservation,func() time.Time{return time.Now().UTC()})
+	logErr:=telemetry.emit(r.State,r.ProcessID)
+	if err==nil && logErr!=nil {return r,logErr}
+	return r,err
 }
 
 func backupSystemDirectory() (string,error) {

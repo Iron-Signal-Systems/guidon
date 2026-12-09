@@ -14,6 +14,12 @@ import (
 )
 
 func main() {
+	if len(os.Args)==2 && os.Args[1]=="backup-ownership" {
+		o,err:=recovery.InspectBackupOwnership()
+		if err!=nil {fmt.Fprintln(os.Stderr,err);os.Exit(1)}
+		if err:=json.NewEncoder(os.Stdout).Encode(o);err!=nil {fmt.Fprintln(os.Stderr,err);os.Exit(1)}
+		return
+	}
 	if len(os.Args)>1 && os.Args[1]=="catalog" {
 		f:=flag.NewFlagSet("catalog",flag.ContinueOnError)
 		drive:=f.String("target","","local backup destination")

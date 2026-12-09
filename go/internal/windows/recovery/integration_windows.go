@@ -29,6 +29,9 @@ func runStagedCaptureDraft(sid,drive,volume string,minimum uint64,output io.Writ
 	p,err:=VerifyPinnedProposedPolicy(payload,signature,trust.key,trust.pin,time.Now().UTC())
 	if err!=nil {return r,err}
 	if p.OperationID!=obs.OperationID {return r,fmt.Errorf("operation changed")}
+	ownership,err:=InspectBackupOwnership()
+	if err!=nil {return r,err}
+	if ownership.State!="no_active_job_or_policy_observed" {return r,fmt.Errorf("native backup ownership: %s",ownership.State)}
 	res,err:=reserveLocalCapture(p,obs.PolicySHA256,plan.Preflight.DestinationLayout.DiskID,time.Now().UTC())
 	if err!=nil {return r,err}
 	defer func(){if closeErr:=res.close();closeErr!=nil && err==nil {err=closeErr;r.State="held_state_close_failed"}}()
@@ -38,6 +41,9 @@ func runStagedCaptureDraft(sid,drive,volume string,minimum uint64,output io.Writ
 	if err!=nil {return r,err}
 	f:=PreflightBinding{DomainGUID:fresh.Preflight.DomainGUID,VolumeGUID:fresh.Preflight.Destination.VolumeGUID,Drive:drive,Minimum:minimum,PlanSHA256:fresh.PlanSHA256}
 	if err:=matchPreflight(p,fresh.Preflight.Host,sid,f);err!=nil {return r,err}
+	ownership,err=InspectBackupOwnership()
+	if err!=nil {return r,err}
+	if ownership.State!="no_active_job_or_policy_observed" {return r,fmt.Errorf("native backup ownership: %s",ownership.State)}
 	if err:=p.validate(time.Now().UTC());err!=nil {return r,err}
 	r,err=runNativeCapture(fresh,res,output)
 	if err!=nil {return r,err}
