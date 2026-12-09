@@ -22,6 +22,7 @@ type ldapSession struct {
 type ldapTimeval struct { seconds, microseconds int32 }
 type ldapBerval struct { length uint32; value *byte }
 
+//go:uintptrescapes
 func (l *ldapSession) call(name string, args ...uintptr) uintptr {
 	r,_,_:=l.dll.NewProc(name).Call(args...)
 	return r
@@ -47,9 +48,15 @@ func openLDAP(host string) (*ldapSession,error) {
 	// and SASL encryption with the current Windows logon; no password input.
 	version:=uint32(3)
 	timeout:=uint32(15)
+	if rc:=l.call("ldap_set_optionW",l.handle,0x11,uintptr(unsafe.Pointer(&version)));rc!=0 {
+		l.close()
+		return nil,ldapError("LDAP protocol version",rc)
+	}
+	if rc:=l.call("ldap_set_optionW",l.handle,0x04,uintptr(unsafe.Pointer(&timeout)));rc!=0 {
+		l.close()
+		return nil,ldapError("LDAP bind time limit",rc)
+	}
 	options:=[]struct{ code,value uintptr }{
-		{0x11,uintptr(unsafe.Pointer(&version))},
-		{0x04,uintptr(unsafe.Pointer(&timeout))},
 		{0x08,0},{0x91,0},{0x98,1},{0x96,1},{0x9a,0},
 	}
 	for _,o:=range options {
