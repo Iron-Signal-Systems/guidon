@@ -25,15 +25,15 @@ type CapturePlan struct {
 func InspectCapturePlan(drive string,minimum uint64) (CapturePlan,error) {
 	var plan CapturePlan
 	p,err:=InspectDestination(drive,minimum)
-	if err!=nil {return plan,err}
+	if err!=nil {return plan,fmt.Errorf("destination and AD source preflight: %w",err)}
 	critical,err:=providerCriticalVolumes()
-	if err!=nil {return plan,err}
+	if err!=nil {return plan,fmt.Errorf("WSB critical volumes: %w",err)}
 	required,err:=unionRequired(p.Destination,p.ObservedSources,critical)
 	if err!=nil {return plan,err}
 	// Inspect all source disks, not only those containing AD paths.
 	all:=append(append([]Target{},p.ObservedSources...),critical...)
 	p.DestinationLayout,p.SourceDiskLayouts,err=inspectCaptureLayouts(p.Destination,all)
-	if err!=nil {return plan,err}
+	if err!=nil {return plan,fmt.Errorf("complete source disk layout: %w",err)}
 	for _,v:=range required {
 		if v.DiskNumber==p.Destination.DiskNumber {return plan,fmt.Errorf("critical source destination overlap")}
 	}

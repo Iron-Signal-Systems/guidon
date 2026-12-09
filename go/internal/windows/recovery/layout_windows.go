@@ -33,11 +33,11 @@ func destinationExtent(guid string) (uint32,uint64,uint64,error) {
 	path,err:=syscall.UTF16PtrFromString(guid[:len(guid)-1])
 	if err!=nil {return 0,0,0,err}
 	handle,err:=syscall.CreateFile(path,0,syscall.FILE_SHARE_READ|syscall.FILE_SHARE_WRITE,nil,syscall.OPEN_EXISTING,0,0)
-	if err!=nil {return 0,0,0,err}
+	if err!=nil {return 0,0,0,fmt.Errorf("open destination volume extent: %w",err)}
 	defer syscall.CloseHandle(handle)
 	var buf [32]byte
 	var n uint32
-	if err:=syscall.DeviceIoControl(handle,ioctlVolumeDiskExtents,nil,0,&buf[0],uint32(len(buf)),&n,nil);err!=nil {return 0,0,0,err}
+	if err:=syscall.DeviceIoControl(handle,ioctlVolumeDiskExtents,nil,0,&buf[0],uint32(len(buf)),&n,nil);err!=nil {return 0,0,0,fmt.Errorf("query destination volume extent: %w",err)}
 	disk,err:=decodeExtent(buf[:],n)
 	if err!=nil {return 0,0,0,err}
 	return disk,binary.LittleEndian.Uint64(buf[16:24]),binary.LittleEndian.Uint64(buf[24:32]),nil

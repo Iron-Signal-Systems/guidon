@@ -37,13 +37,13 @@ func InspectDestination(drive string,minimum uint64) (Preflight,error) {
 	root,err:=driveRoot(drive)
 	if err!=nil {return p,err}
 	t,err:=inspectVolume(root)
-	if err!=nil {return p,err}
+	if err!=nil {return p,fmt.Errorf("destination volume %s: %w",root,err)}
 	if err:=requireFresh(root);err!=nil {return p,err}
 	if err:=validateCapacity(t,minimum);err!=nil {return p,err}
 	meta,err:=ad.DiscoverRecoveryMetadata()
-	if err!=nil {return p,err}
+	if err!=nil {return p,fmt.Errorf("AD recovery metadata: %w",err)}
 	win,err:=windowsDirectory()
-	if err!=nil {return p,err}
+	if err!=nil {return p,fmt.Errorf("Windows directory: %w",err)}
 	type componentPath struct { name, configured, actual string }
 	paths:=[]componentPath{{"windows",win,win},{"dfsr_sysvol_root",meta.SYSVOLSubscription.RootPath,meta.SYSVOLSubscription.RootPath}}
 	for _,share:=range meta.Shares {paths=append(paths,componentPath{"share_"+share.Name,share.Path,share.Path})}
@@ -66,7 +66,7 @@ func InspectDestination(drive string,minimum uint64) (Preflight,error) {
 		v,ok:=seen[g]
 		if !ok {
 			v,err=inspectVolume(g)
-			if err!=nil {return p,err}
+			if err!=nil {return p,fmt.Errorf("source volume %s: %w",path.name,err)}
 			if !strings.EqualFold(v.VolumeGUID,g) {return p,fmt.Errorf("resolved volume identity changed")}
 			seen[g]=v
 			p.ObservedSources=append(p.ObservedSources,v)
@@ -76,7 +76,7 @@ func InspectDestination(drive string,minimum uint64) (Preflight,error) {
 	sort.Slice(p.ObservedSources,func(i,j int)bool{return p.ObservedSources[i].VolumeGUID<p.ObservedSources[j].VolumeGUID})
 	if err:=checkSeparate(t,p.ObservedSources);err!=nil {return p,err}
 	p.DestinationLayout,p.SourceDiskLayouts,err=inspectCaptureLayouts(t,p.ObservedSources)
-	if err!=nil {return p,err}
+	if err!=nil {return p,fmt.Errorf("AD source and destination disk layouts: %w",err)}
 	p.ObservedUTC=time.Now().UTC()
 	p.Host=meta.Topology.Identity.Hostname
 	if !strings.Contains(p.Host,".") {p.Host+="."+meta.Topology.Identity.DomainDNS}

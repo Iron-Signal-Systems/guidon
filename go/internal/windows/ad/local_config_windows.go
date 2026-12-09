@@ -80,13 +80,13 @@ func ntdsRegistryPath(name string) (RegistryPath,error) {
 	valueName,err:=syscall.UTF16PtrFromString(name)
 	if err!=nil {return result,err}
 	var key syscall.Handle
-	if err:=syscall.RegOpenKeyEx(syscall.HKEY_LOCAL_MACHINE,keyName,0,syscall.KEY_QUERY_VALUE,&key);err!=nil {return result,err}
+	if err:=syscall.RegOpenKeyEx(syscall.HKEY_LOCAL_MACHINE,keyName,0,syscall.KEY_QUERY_VALUE,&key);err!=nil {return result,fmt.Errorf("open NTDS Parameters registry for %s: %w",name,err)}
 	defer syscall.RegCloseKey(key)
 	var kind,length uint32
 	if err:=syscall.RegQueryValueEx(key,valueName,nil,&kind,nil,&length);err!=nil {return result,fmt.Errorf("NTDS registry %s: %w",name,err)}
 	if length<2 || length>65536 || length%2!=0 {return result,fmt.Errorf("invalid registry path length")}
 	buf:=make([]uint16,length/2)
-	if err:=syscall.RegQueryValueEx(key,valueName,nil,&kind,(*byte)(unsafe.Pointer(&buf[0])),&length);err!=nil {return result,err}
+	if err:=syscall.RegQueryValueEx(key,valueName,nil,&kind,(*byte)(unsafe.Pointer(&buf[0])),&length);err!=nil {return result,fmt.Errorf("read NTDS registry %s: %w",name,err)}
 	if length<2 || length%2!=0 || int(length/2)>len(buf) {return result,fmt.Errorf("invalid returned registry length")}
 	buf=buf[:length/2]
 	switch kind {

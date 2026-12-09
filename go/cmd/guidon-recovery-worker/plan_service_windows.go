@@ -92,7 +92,18 @@ func executePlanProbe() error {
 	} else {
 		p,err=recovery.InspectCapturePlan(planConfig.drive,planConfig.minimum<<30)
 	}
-	if err!=nil {return fmt.Errorf("plan or staged policy: %w",err)}
+	if err!=nil {
+		// Only the ordinary plan probe gets extra native diagnostics. Do not
+		// expose protected-policy internals or re-run sensitive checks.
+		if !planConfig.verifyPolicy && !planConfig.verifyState {
+			d:=recovery.DiagnosePlan(planConfig.drive,planConfig.minimum<<30)
+			b,encodeErr:=json.Marshal(d)
+			if encodeErr==nil {
+				if logErr:=planEvent(1,string(b));logErr!=nil {return fmt.Errorf("plan: %w; diagnostic logging: %v",err,logErr)}
+			}
+		}
+		return fmt.Errorf("plan or staged policy: %w",err)
+	}
 	if !strings.EqualFold(p.Preflight.Destination.VolumeGUID,planConfig.volume) {
 		return fmt.Errorf("configured destination volume identity mismatch")
 	}

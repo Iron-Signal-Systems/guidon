@@ -16,12 +16,12 @@ import (
 func DiscoverRecoveryMetadata() (RecoveryMetadata,error) {
 	var m RecoveryMetadata
 	t,err:=DiscoverTopology()
-	if err!=nil {return m,err}
+	if err!=nil {return m,fmt.Errorf("AD topology: %w",err)}
 	if !strings.EqualFold(t.DomainNamingContext,t.ForestRootNamingContext) {
 		return m,fmt.Errorf("initial metadata profile requires forest-root domain")
 	}
 	l,err:=openLDAP(t.DirectoryServer)
-	if err!=nil {return m,err}
+	if err!=nil {return m,fmt.Errorf("recovery metadata LDAP bind: %w",err)}
 	defer l.close()
 	root,err:=l.base("","dnsHostName","defaultNamingContext","configurationNamingContext","dsServiceName")
 	if err!=nil {return m,err}
@@ -161,12 +161,12 @@ func DiscoverRecoveryMetadata() (RecoveryMetadata,error) {
 	m.SYSVOLSubscription=SYSVOLSubscription{DN:subDN,Enabled:enabled,RootPath:path}
 	for _,name:=range []string{"SYSVOL","NETLOGON"} {
 		s,err:=localShare(name)
-		if err!=nil {return m,err}
+		if err!=nil {return m,fmt.Errorf("local share %s: %w",name,err)}
 		m.Shares=append(m.Shares,s)
 	}
 	for _,name:=range []string{"DSA Database file","Database log files path","DSA Working Directory"} {
 		p,err:=ntdsRegistryPath(name)
-		if err!=nil {return m,err}
+		if err!=nil {return m,fmt.Errorf("NTDS configuration %s: %w",name,err)}
 		m.NTDSPaths[name]=p
 	}
 	sort.Strings(m.Sites)
