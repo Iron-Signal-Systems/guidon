@@ -7,23 +7,34 @@ package main
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/Iron-Signal-Systems/guidon/go/internal/windows/ad"
 	"os"
+
+	"github.com/Iron-Signal-Systems/guidon/go/internal/windows/ad"
 )
 
 func main() {
-	if len(os.Args) != 2 || os.Args[1] != "discover" {
-		fmt.Fprintln(os.Stderr, "usage: guidon-ad discover")
+	if len(os.Args) != 2 {
+		fmt.Fprintln(os.Stderr, "usage: guidon-ad discover|topology")
 		os.Exit(2)
 	}
-	identity, err := ad.DiscoverLocal()
+	var result any
+	var err error
+	switch os.Args[1] {
+	case "discover":
+		result,err=ad.DiscoverLocal()
+	case "topology":
+		result,err=ad.DiscoverTopology()
+	default:
+		fmt.Fprintln(os.Stderr, "usage: guidon-ad discover|topology")
+		os.Exit(2)
+	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")
-	if err := enc.Encode(identity); err != nil {
+	if err := enc.Encode(result); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
