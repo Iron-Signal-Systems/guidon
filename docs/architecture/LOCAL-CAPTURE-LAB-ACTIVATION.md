@@ -37,3 +37,29 @@ that probe source. Registration, display name, command verb, dispatcher,
 handler and event source now derive from one mode-specific definition.
 The original probe remains installed. Failed registration did not run
 capture or consume its operation. Native registration retest required.
+
+## Native execution acceptance — DC16, 2026-12-10
+
+Operator-supplied native evidence confirms successful registration of the
+separate demand-start managed service and successful one-use capture on
+Windows Server 2016 with the existing gMSA. The source service binary
+was built from the corrected service-identity commit above. Windows CI
+run 48428962603 succeeded.
+
+- Capture started 12:11:06.930397Z, native exit 12:13:58.3839498Z;
+  native PID 2160, exit 0; catalog evidence observed 12:14:01.9301295Z.
+- Service stopped with Win32 and service-specific exit codes zero.
+- WSB version 12/10/2026-12:11, VssCopyBackup; recovery types Volumes,
+  SystemState, Applications, Files, BareMetalRecovery.
+- Exact two-volume signed-plan coverage, no missing or unexpected volumes.
+- H: observed free capacity decreased from 499.72 to 480.16 GiB.
+- Final result catalog_scope_matches_integrity_unverified.
+
+This passes first native execution and catalog-scope acceptance only.
+The result event reports successful state writes, but independent registry
+readback/reconciliation, physical artifact integrity, independent custody,
+replay and crash acceptance and isolated recovery remain outstanding.
+The existing G: safety backup was not targeted by the capture; its ongoing
+integrity has not been independently rechecked. Do not restart the capture
+service, release the claims, expire this backup, or rebuild the source DC
+based solely on this milestone.
