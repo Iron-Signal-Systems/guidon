@@ -33,6 +33,8 @@ jobs:
         run: go build -trimpath -o "$env:RUNNER_TEMP/guidon-recovery-worker.exe" ./cmd/guidon-recovery-worker
       - name: Build administrative lab policy issuer
         run: go build -trimpath -o "$env:RUNNER_TEMP/guidon-local-policy.exe" ./cmd/guidon-local-policy
+      - name: Build standalone integrity observer
+        run: go build -trimpath -o "$env:RUNNER_TEMP/guidon-local-integrity.exe" ./cmd/guidon-local-integrity
       - name: Validate Windows acceptance script syntax
         run: |
           $errorsFound = @()

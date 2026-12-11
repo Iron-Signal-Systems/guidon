@@ -63,3 +63,10 @@ The existing G: safety backup was not targeted by the capture; its ongoing
 integrity has not been independently rechecked. Do not restart the capture
 service, release the claims, expire this backup, or rebuild the source DC
 based solely on this milestone.
+
+Independent administrative readback confirmed identical operation and disk
+records, ordered reserved/intent/start/exit stages with native PID 2160 and
+exit zero, persistent catalog evidence and a matching independent WSB
+catalog read. This does not establish power-loss durability or gMSA startup
+reconciliation. The operation is consumed; the policy lifetime need not be
+extended for read-only integrity work. Preserve both backup disks.
