@@ -13,21 +13,24 @@ import (
 )
 
 func main() {
+	const usage = "usage: guidon-ad discover|topology|metadata|vss-writers"
 	if len(os.Args) != 2 {
-		fmt.Fprintln(os.Stderr, "usage: guidon-ad discover|topology|metadata")
+		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
 	}
 	var result any
 	var err error
 	switch os.Args[1] {
 	case "discover":
-		result,err=ad.DiscoverLocal()
+		result, err = ad.DiscoverLocal()
 	case "topology":
-		result,err=ad.DiscoverTopology()
+		result, err = ad.DiscoverTopology()
 	case "metadata":
-		result,err=ad.DiscoverRecoveryMetadata()
+		result, err = ad.DiscoverRecoveryMetadata()
+	case "vss-writers":
+		result, err = ad.DiscoverVSSWriters()
 	default:
-		fmt.Fprintln(os.Stderr, "usage: guidon-ad discover|topology|metadata")
+		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
 	}
 	if err != nil {
