@@ -51,6 +51,7 @@ type VSSWriterObservation struct {
 	ExcludeFileCount uint32 `json:"exclude_file_count"`
 	ComponentCount uint32 `json:"component_count"`
 	BackupSchema uint32 `json:"backup_schema"`
+	Details *VSSWriterDetails `json:"details,omitempty"`
 }
 
 // VSSInventory separates metadata discovery from actual capture and recovery.
@@ -89,7 +90,16 @@ func (v *vssInterface) release() {
 // the dedicated CLI process, not a shared service with existing COM security.
 // No AddComponent, PrepareForBackup, snapshot, freeze, or restore calls occur.
 // https://learn.microsoft.com/windows/win32/vss/overview-of-backup-initialization
-func DiscoverVSSWriters() (result VSSInventory, err error) {
+func DiscoverVSSWriters() (VSSInventory, error) {
+	return discoverVSS(false)
+}
+
+// DiscoverVSSComponents observes writer-declared metadata, not captured files.
+func DiscoverVSSComponents() (VSSInventory, error) {
+	return discoverVSS(true)
+}
+
+func discoverVSS(detailed bool) (result VSSInventory, err error) {
 	host, err := DiscoverLocal()
 	if err != nil {
 		return result, err
@@ -185,8 +195,9 @@ func DiscoverVSSWriters() (result VSSInventory, err error) {
 	}
 	writers := make([]VSSWriterObservation, 0, count)
 	seen := make(map[string]bool)
+	budget := vssMetadataBudget{entries: 65536, units: 8 * 1024 * 1024}
 	for i := uint32(0); i < count; i++ {
-		w, err := readVSSWriter(backup, i, length, free)
+		w, err := readVSSWriter(backup, i, length, free, detailed, &budget)
 		if err != nil {
 			return result, fmt.Errorf("writer index %d: %w", i, err)
 		}
@@ -206,7 +217,7 @@ func DiscoverVSSWriters() (result VSSInventory, err error) {
 	}, nil
 }
 
-func readVSSWriter(backup *vssInterface, index uint32, length, free *syscall.LazyProc) (VSSWriterObservation, error) {
+func readVSSWriter(backup *vssInterface, index uint32, length, free *syscall.LazyProc, detailed bool, budget *vssMetadataBudget) (VSSWriterObservation, error) {
 	var w VSSWriterObservation
 	var instance, reportedInstance, writer syscall.GUID
 	var metadata *vssInterface
@@ -249,6 +260,13 @@ func readVSSWriter(backup *vssInterface, index uint32, length, free *syscall.Laz
 	hr, _, _ = syscall.SyscallN(metadata.vtable[vssMetadataGetBackupSchema], uintptr(unsafe.Pointer(metadata)), uintptr(unsafe.Pointer(&w.BackupSchema)))
 	if err := vssOK("GetBackupSchema", hr); err != nil {
 		return w, err
+	}
+	if detailed {
+		d, err := readVSSDetails(metadata, w, length, free, budget)
+		if err != nil {
+			return w, err
+		}
+		w.Details = &d
 	}
 	return w, nil
 }

@@ -13,7 +13,7 @@ import (
 )
 
 func main() {
-	const usage = "usage: guidon-ad discover|topology|metadata|vss-writers"
+	const usage = "usage: guidon-ad discover|topology|metadata|vss-writers|vss-components"
 	if len(os.Args) != 2 {
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
@@ -29,6 +29,8 @@ func main() {
 		result, err = ad.DiscoverRecoveryMetadata()
 	case "vss-writers":
 		result, err = ad.DiscoverVSSWriters()
+	case "vss-components":
+		result, err = ad.DiscoverVSSComponents()
 	default:
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)

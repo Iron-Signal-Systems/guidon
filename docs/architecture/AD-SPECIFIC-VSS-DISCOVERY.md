@@ -52,3 +52,27 @@ Microsoft documentation:
    authentication, GPO, service accounts and applicable directory services.
 
 No destructive operation is authorized by this inventory.
+
+## Detailed metadata observation
+
+`guidon-ad.exe vss-components` uses the same one-shot requester but enumerates
+all returned writers' base-interface component hierarchies, selection flags,
+database and log file sets, file groups, writer exclusions, alternate mappings,
+declared dependencies, and restore methods. It retains raw native flags,
+does not execute writer-provided procedures, and does not expand or read the
+filesystem paths. Per-request bounds limit total records and string units;
+a native failure or limit exhaustion rejects the detailed observation rather
+than publishing partial metadata as complete.
+
+This slice does not enumerate extended snapshot exclusions, resolve dependencies,
+validate actual file coverage, gather writer health, or select components for
+capture. It does not establish that a writer can restore on a different OS.
+The Windows SDK structure layout is checked on amd64; other ABI targets
+are refused for component inspection. The JSON is administrative metadata and
+should be handled locally with restricted access.
+
+References:
+- https://learn.microsoft.com/windows/win32/api/vsbackup/ns-vsbackup-vss_componentinfo
+- https://learn.microsoft.com/windows/win32/vss/writer-metadata-document-contents
+- https://learn.microsoft.com/windows/win32/vss/dependencies-between-components-managed-by-different-writers
+- https://learn.microsoft.com/windows/win32/vss/setting-vss-restore-methods
