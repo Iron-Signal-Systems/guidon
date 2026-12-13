@@ -10,10 +10,11 @@ import (
 	"os"
 
 	"github.com/Iron-Signal-Systems/guidon/go/internal/windows/ad"
+	"github.com/Iron-Signal-Systems/guidon/go/internal/windows/recovery"
 )
 
 func main() {
-	const usage = "usage: guidon-ad discover|topology|metadata|vss-writers|vss-components"
+	const usage = "usage: guidon-ad discover|topology|metadata|vss-writers|vss-components|vss-scope"
 	if len(os.Args) != 2 {
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
@@ -31,6 +32,8 @@ func main() {
 		result, err = ad.DiscoverVSSWriters()
 	case "vss-components":
 		result, err = ad.DiscoverVSSComponents()
+	case "vss-scope":
+		result, err = recovery.InspectADWriterScope()
 	default:
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)

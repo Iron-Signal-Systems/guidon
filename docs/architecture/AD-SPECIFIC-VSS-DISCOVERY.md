@@ -76,3 +76,29 @@ References:
 - https://learn.microsoft.com/windows/win32/vss/writer-metadata-document-contents
 - https://learn.microsoft.com/windows/win32/vss/dependencies-between-components-managed-by-different-writers
 - https://learn.microsoft.com/windows/win32/vss/setting-vss-restore-methods
+
+## Dependency and root-volume observation
+
+`guidon-ad.exe vss-scope` gathers detailed metadata once, indexes every
+observed component by writer class and component path/name, preserves the
+source instance identity, and records each declared dependency as uniquely
+observed, missing, or ambiguous. It does not infer implicit parent/child
+selection or select a capture scope.
+
+For writer includes and component file sets, the command expands environment
+variables, opens the declared local source root for metadata only, follows
+mount points/junctions, and obtains the final volume GUID using the existing
+native resolver. Exact duplicate declarations are observed once. Missing or
+inaccessible roots retain explicit diagnostics; they are never treated as
+covered. A 4096 unique-root bound limits this discovery. Writer exclusions,
+alternate locations and restore mappings remain in the underlying inventory;
+they are not interpreted as source coverage. Recursive trees can cross
+additional volume boundaries, which this root lookup does not establish.
+No paths are hardcoded. This command can report unrelated system writers;
+it is evidence for AD-specific selection, not a prescription to back them up.
+
+The remaining capture-planning gates include selected component closure
+(including implicit hierarchy and cycles), extended snapshot exclusions,
+alternate source semantics, recursive mount-point coverage, source and
+destination identity, writer status, signed capture scope and recovery
+compatibility. No backup or restore operation is authorized.
