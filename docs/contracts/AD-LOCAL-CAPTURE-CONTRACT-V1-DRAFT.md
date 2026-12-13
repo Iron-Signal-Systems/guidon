@@ -666,3 +666,21 @@ actual security semantics rather than skip SACL verification. The
 ordinary temporary-file test still tests transport only; the new
 synthetic test covers comparison refusal. No production SACL capture
 claim is made before native acceptance.
+
+## Independent ordinary data-stream accounting
+
+Correct the native descriptor pointer representation to retain the typed
+pointer returned by GetSecurityInfo rather than converting a stored
+uintptr back into a pointer. This addresses the previous go vet failure;
+the preceding unit tests had passed.
+
+For ordinary files and directories, capture now compares bounded
+BackupRead data stream names and lengths with FileStreamInfo from the
+same shadow handle. The unnamed file stream must also match the native
+file length. Named streams must all be represented exactly once;
+an independently observed zero-length unnamed stream may be omitted.
+Sparse-block coverage is explicitly held until its extent accounting
+is implemented. Reparse data-stream coverage remains a separate review.
+This is stream-set/length evidence, not independent hashing of source
+contents or full directory-service coverage. The native ordinary-file
+fixture now checks both unnamed and alternate data streams.

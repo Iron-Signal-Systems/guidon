@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"unicode/utf16"
 )
 
 // Native WIN32_STREAM_ID wire header ends at cStreamName (offset 20).
@@ -21,6 +22,7 @@ const (
 	adBackupMaxObjectStreams=65536
 	adBackupData=1
 	adBackupSecurity=3
+	adBackupAlternateData=4
 	adBackupReparse=8
 	adBackupSparseBlock=9
 )
@@ -36,6 +38,14 @@ type adBackupStreamEvidence struct {
 	ReparseStreams int
 	DataStreams int
 	SparseBlocks int
+	DataObjects []adCapturedDataStream
+}
+
+// Preserve bounded data stream names and exact logical lengths for
+// independent comparison with FileStreamInfo on the same handle.
+type adCapturedDataStream struct {
+	Name string
+	Bytes uint64
 }
 
 // copyADBackupStream validates framing and streams exact original bytes
@@ -61,6 +71,8 @@ func inspectADBackupStream(src io.Reader,dst io.Writer,maxBytes uint64,kind stri
 	header:=make([]byte,adBackupHeaderBytes)
 	name:=make([]byte,adBackupMaxNameBytes)
 	buffer:=make([]byte,adBackupBufferBytes)
+	defer clear(buffer)
+	dataNameBytes:=0
 	for{
 		n,err:=io.ReadFull(src,header)
 		if err==io.EOF&&n==0{break}
@@ -79,6 +91,18 @@ func inspectADBackupStream(src io.Reader,dst io.Writer,maxBytes uint64,kind stri
 		if prefix>remaining||size>remaining-prefix{return out,fmt.Errorf("backup object byte budget exceeded")}
 		if _,err:=io.ReadFull(src,name[:nameSize]);err!=nil{return out,fmt.Errorf("incomplete backup stream name: %w",err)}
 		if err:=validateADBackupStreamName(name[:nameSize]);err!=nil{return out,err}
+		if id==adBackupData||id==adBackupAlternateData{
+			if len(out.DataObjects)>=4096||dataNameBytes+int(nameSize)>1<<20{return out,fmt.Errorf("data stream metadata budget exceeded")}
+			dataNameBytes+=int(nameSize)
+			streamName:="::$DATA"
+			if id==adBackupData&&nameSize!=0{return out,fmt.Errorf("unexpected unnamed data stream name")}
+			if id==adBackupAlternateData{
+				u:=make([]uint16,int(nameSize)/2)
+				for i:=range u{u[i]=binary.LittleEndian.Uint16(name[2*i:])}
+				streamName=string(utf16.Decode(u))
+			}
+			out.DataObjects=append(out.DataObjects,adCapturedDataStream{streamName,size})
+		}
 		if id==adBackupSecurity&&(size<20||size>1<<20||out.SecurityStreams!=0){
 			return out,fmt.Errorf("invalid or repeated backup security stream")
 		}

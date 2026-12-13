@@ -125,6 +125,11 @@ func captureADShadowObject(r *adShadowReader,original,kind string,dst io.Writer,
 	out.LastWriteFiletime=adFiletime(info.LastWriteTime)
 	out.SizeBytes=uint64(info.FileSizeHigh)<<32|uint64(info.FileSizeLow)
 	if out.LinkCount==0{return out,fmt.Errorf("invalid snapshot object link count")}
+	var expectedStreams []ADStreamObservation
+	if kind!="reparse"{
+		expectedStreams,err=adMetadataStreams(handle)
+		if err!=nil{return out,err}
+	}
 	reader,err:=newADNativeBackupReader(handle)
 	if err!=nil{return out,err}
 	defer func(){err=errors.Join(err,reader.close());if err!=nil{out.State="capture_incomplete"}}()
@@ -138,8 +143,8 @@ func captureADShadowObject(r *adShadowReader,original,kind string,dst io.Writer,
 		return nil
 	})
 	if err!=nil{return out,err}
-	if kind=="file"&&out.SizeBytes>0&&out.Streams.DataStreams==0&&out.Streams.SparseBlocks==0{
-		return out,fmt.Errorf("nonempty file has no observed data stream")
+	if kind!="reparse"{
+		if err:=matchADCapturedDataStreams(kind,out.SizeBytes,expectedStreams,out.Streams);err!=nil{return out,err}
 	}
 	out.State="backup_stream_written_coverage_unverified"
 	return out,nil
@@ -155,17 +160,17 @@ func readADFullSecurityDescriptor(handle syscall.Handle)([]byte,error){
 	valid:=registryAPI.NewProc("IsValidSecurityDescriptor")
 	free:=kernel.NewProc("LocalFree")
 	for _,p:=range []*syscall.LazyProc{get,length,valid,free}{if err:=p.Find();err!=nil{return nil,err}}
-	var descriptor uintptr
+	var descriptor unsafe.Pointer
 	// SE_FILE_OBJECT=1, OWNER|GROUP|DACL|SACL_SECURITY_INFORMATION=15.
 	rc,_,_:=get.Call(uintptr(handle),1,15,0,0,0,0,uintptr(unsafe.Pointer(&descriptor)))
-	if descriptor!=0{defer free.Call(descriptor)}
+	if descriptor!=nil{defer free.Call(uintptr(descriptor))}
 	if rc!=0{return nil,fmt.Errorf("read complete shadow security descriptor: %w",syscall.Errno(rc))}
-	if descriptor==0{return nil,fmt.Errorf("null shadow security descriptor")}
-	ok,_,_:=valid.Call(descriptor)
+	if descriptor==nil{return nil,fmt.Errorf("null shadow security descriptor")}
+	ok,_,_:=valid.Call(uintptr(descriptor))
 	if ok==0{return nil,fmt.Errorf("invalid shadow security descriptor")}
-	n,_,_:=length.Call(descriptor)
+	n,_,_:=length.Call(uintptr(descriptor))
 	if n<20||n>1<<20{return nil,fmt.Errorf("shadow security descriptor size outside bounds")}
-	body:=unsafe.Slice((*byte)(unsafe.Pointer(descriptor)),int(n))
+	body:=unsafe.Slice((*byte)(descriptor),int(n))
 	if body[0]!=1||body[3]&0x80==0{return nil,fmt.Errorf("shadow security descriptor is not self-relative")}
 	return append([]byte(nil),body...),nil
 }

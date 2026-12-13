@@ -23,6 +23,8 @@ func TestADNativeBackupReadTemporaryFile(t *testing.T){
 	handle,err:=syscall.CreateFile(p,0x80000000|0x20000,syscall.FILE_SHARE_READ,nil,syscall.OPEN_EXISTING,syscall.FILE_FLAG_BACKUP_SEMANTICS,0)
 	if err!=nil{t.Fatal(err)}
 	defer syscall.CloseHandle(handle)
+	expected,err:=adMetadataStreams(handle)
+	if err!=nil{t.Fatal(err)}
 	r,err:=newADNativeBackupReader(handle)
 	if err!=nil{t.Fatal(err)}
 	out,readErr:=copyADBackupStream(r,io.Discard,1<<20,"file")
@@ -30,4 +32,5 @@ func TestADNativeBackupReadTemporaryFile(t *testing.T){
 	if readErr!=nil||closeErr!=nil||out.SecurityStreams!=1||out.DataStreams==0||out.StreamCount<3{
 		t.Fatalf("native BackupRead %+v %v %v",out,readErr,closeErr)
 	}
+	if err:=matchADCapturedDataStreams("file",uint64(len("ordinary data")),expected,out);err!=nil{t.Fatalf("native stream comparison %+v %+v: %v",expected,out.DataObjects,err)}
 }
