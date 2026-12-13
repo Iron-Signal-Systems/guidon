@@ -545,3 +545,28 @@ References:
 - https://learn.microsoft.com/windows/win32/vss/overview-of-actual-backup-of-files
 - https://learn.microsoft.com/windows/win32/api/vsbackup/nf-vsbackup-ivssbackupcomponents-setbackupsucceeded
 - https://learn.microsoft.com/windows/win32/api/vsbackup/nf-vsbackup-ivssbackupcomponents-backupcomplete
+
+## Unified same-session capture coordinator
+
+The native coordinator now sequences one COM requester, same-session
+review/reservation, component selection, snapshot-set definition,
+journal of exact IDs, PrepareForBackup, DoSnapshotSet, matching native
+device maps, writer XML, capture, explicit coverage gate, component
+results, final requester XML persistence, BackupComplete, writer status
+and unconditional cleanup. Each mandatory callback must be supplied
+by trusted internal integration; failure stops the sequence. No
+executable calls the coordinator. Fake-native tests check ordering and
+failure short-circuiting, including journal, coverage and persistence.
+
+Recovery-side adapters now construct the draft capture contract from
+the active requester inventory without a second COM security
+initialization. They connect shadow enumeration, object capture,
+selected writer XML and observed service configuration to the same
+encrypted package writer. The service observation is evidence, not
+complete service backup. The recovery-side complete-coverage function
+deliberately refuses success until actual coverage is established.
+The coordinator must not signal successful VSS completion on these
+partial observations. Protected job admission/reservation, durable
+snapshot journal and storage/key provisioning are not yet wired to
+this coordinator; no live native capture is enabled. Cleanup errors
+are retained and successful requester release is not crash proof.
