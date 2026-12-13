@@ -59,3 +59,38 @@ Before further native execution work, run one consolidated read-only
 acceptance on the live lab DC. Evaluate blockers rather than require a
 clean candidate. Do not deploy a protected worker or initiate another
 backup until the actual runtime observations have been reviewed.
+
+## Draft standalone signed artifact verification
+
+The AD-only operation is `ad_directory_services_copy`. The initial draft
+request schema is `guidon.local_ad_capture_job`, version 1, with distinct
+UUIDv7 job and operation identifiers, a 256-bit nonce encoded as lower-case
+hex, immutable profile and canonical-scope digest references, canonical
+host/domain/worker identities, destination drive/volume/GPT disk identity,
+minimum capacity and an explicit UTC lifetime of at most 24 hours.
+The profile identifier is `local_ad_capture_v1_draft`; its digest and the
+scope digest are not yet verified against approved content.
+
+The separate `guidon.local_ad_capture_approval` v1 binds the exact request
+bytes by SHA-256, job ID and operation, requires an authorized decision,
+and has a maximum 15-minute lifetime wholly within the request lifetime.
+Detached Ed25519 envelopes use purpose separation:
+
+- GUIDON:LOCAL-AD-CAPTURE-JOB:V1
+- GUIDON:LOCAL-AD-CAPTURE-APPROVAL:V1
+
+The existing signature statement format and strict flat JSON parser are
+reused. Distinct public keys and matching supplied pins are required.
+Verification returns only signature evidence; authorization remains
+not_established, replay not_checked, capture not_performed. The test-only
+keys are ephemeral. No CLI issuer, trust installation, persisted plaintext
+job, service activation, or executable capture path is added. This is a
+standalone engineering draft, not a replacement for the remote Job v1
+and authorization/MFA contracts. The 15-minute approval limit and 24-hour
+request limit are proposed initial lab bounds, not approved product policy.
+
+Next implement the stable reviewed scope, actual independent trust
+provisioning, required human/MFA assertion validation, native gMSA token
+binding, durable job/nonce/operation/destination replay claims, and
+revalidation before any snapshot side effect. A successful signature check
+cannot substitute for these requirements or for source/destination safety.
