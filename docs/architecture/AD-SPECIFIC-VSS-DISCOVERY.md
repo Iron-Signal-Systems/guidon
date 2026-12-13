@@ -180,3 +180,31 @@ References:
 - https://learn.microsoft.com/windows/win32/api/vsbackup/nl-vsbackup-ivssexaminewritermetadataex2
 - https://learn.microsoft.com/windows/win32/api/fileapi/nf-fileapi-findfirstvolumemountpointw
 - https://learn.microsoft.com/windows/win32/api/fileapi/nf-fileapi-findnextvolumemountpointw
+
+## Bounded live file-set preview
+
+`guidon-ad.exe vss-ad-files` extends the scope and mounted-folder evidence
+with actual live name matches. It uses Windows FindFirstFile/FindNextFile
+semantics, caches repeated directory/specification queries, bounds entries,
+queries, recursion, exclusion checks and elapsed work, and retains a separate
+match per owning declaration. It lists metadata only; no file contents,
+hashes, alternate streams, ACLs or secret data are read. Directory and file
+reparse entries are not followed when observed; registered crossings and
+other unresolved boundaries remain review requirements. Native leaf directory
+opens refuse reparse points. Live ancestor replacement races are not ruled
+out; this code is not a secure snapshot traversal.
+
+Writer exclusions are evaluated against their own declarations and snapshot
+exclusions across all observed writers. The preview preserves matches and
+potential conflicts rather than silently deleting entries. Unresolved
+exclusion roots, alternate source semantics, path case ambiguity and native
+query errors require review. The command can be incomplete, including when
+a budget is exhausted. No result claims capture completeness. The eventual
+authoritative file list must be generated from a coordinated VSS shadow
+copy and also account for registry exclusion policy, NTFS metadata,
+alternate sources, links and security. No capture is authorized.
+
+References:
+- https://learn.microsoft.com/windows/win32/vss/generating-a-backup-set
+- https://learn.microsoft.com/windows/win32/api/vswriter/nf-vswriter-ivsscreatewritermetadata-addexcludefiles
+- https://learn.microsoft.com/windows/win32/api/fileapi/nf-fileapi-findfirstfilew

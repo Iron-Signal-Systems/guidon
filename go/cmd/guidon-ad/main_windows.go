@@ -14,7 +14,7 @@ import (
 )
 
 func main() {
-	const usage = "usage: guidon-ad discover|topology|metadata|vss-writers|vss-components|vss-scope|vss-ad-selection|vss-ad-plan|vss-ad-boundaries"
+	const usage = "usage: guidon-ad discover|topology|metadata|vss-writers|vss-components|vss-scope|vss-ad-selection|vss-ad-plan|vss-ad-boundaries|vss-ad-files"
 	if len(os.Args) != 2 {
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
@@ -44,6 +44,8 @@ func main() {
 		result, err = recovery.InspectADRecoveryScopeCandidate()
 	case "vss-ad-boundaries":
 		result, err = recovery.InspectADRecoveryBoundaries()
+	case "vss-ad-files":
+		result, err = recovery.InspectADFilePreview()
 	default:
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
