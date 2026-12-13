@@ -191,6 +191,12 @@ func (w *adEnvelopeWriter) finish()(out adEnvelopeEvidence,err error){
 // A successful check proves only envelope integrity under this recipient;
 // it does not authenticate the capture host or establish AD completeness.
 func verifyADEnvelope(src io.Reader,private *rsa.PrivateKey,pin,binding string,limit uint64)(out adEnvelopeEvidence,err error){
+	return inspectADEnvelope(src,private,pin,binding,limit,nil)
+}
+
+// Internal consumers may inspect authenticated frames in memory. They must
+// not publish anything until the terminal frame and exact EOF are verified.
+func inspectADEnvelope(src io.Reader,private *rsa.PrivateKey,pin,binding string,limit uint64,consume func([]byte)error)(out adEnvelopeEvidence,err error){
 	if src==nil||private==nil||limit==0||limit>adEnvelopeMaxBytes{return out,fmt.Errorf("invalid envelope verification inputs")}
 	if err:=private.Validate();err!=nil{return out,err}
 	der,err:=x509.MarshalPKIXPublicKey(&private.PublicKey)
@@ -239,6 +245,7 @@ func verifyADEnvelope(src io.Reader,private *rsa.PrivateKey,pin,binding string,l
 			return adEnvelopeEvidence{adEnvelopeProfile,pin,binding,fmt.Sprintf("sha256:%x",hash.Sum(nil)),total,"envelope_authenticated_coverage_unverified"},nil
 		}
 		_,_=hash.Write(plain)
+		if consume!=nil{if err:=consume(plain);err!=nil{clear(plain);return out,err}}
 		clear(plain)
 		total+=uint64(length)
 		shortFrame=length<adEnvelopeChunk

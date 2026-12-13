@@ -381,3 +381,35 @@ verification, inventory-to-manifest coverage, durable no-clobber
 publication, native snapshot integration, and actual off-host key
 custody are outstanding. No private keys are provisioned or persisted.
 No changes to DC16 or legacy storage.
+
+## Integrated streaming package candidate and verifier
+
+The internal package writer now derives its operation binding from the
+operation, exact job/approval/profile/scope digests, snapshot set and
+recipient pin. It streams each native shadow object or bounded logical
+metadata artifact directly into the data envelope, computes entry
+offset/length/hash itself and retains native restore metadata. The
+manifest envelope is produced after the data envelope finishes; the
+receipt binds both exact ciphertext lengths and SHA-256 values. A failed
+entry or write permanently poisons this in-process writer. No receipt
+is returned for a failed package. Supplied producer, job and approval
+pins must be distinct, but trusted provisioning is not implemented.
+
+The independent reader first verifies the signed receipt against an
+externally supplied expected digest and producer pin. It authenticates
+and hashes the manifest ciphertext on the same read, validates canonical
+manifest and operation binding, then authenticates the data ciphertext
+while hashing every declared plaintext range across frame boundaries.
+It requires exact coverage of the declared ranges, terminal frames,
+EOF and both signed ciphertext identities. No plaintext is written to
+disk. Only the bounded manifest is accumulated; authenticated data
+frames are consumed internally and discarded. This is package byte
+integrity, not completeness of AD coverage, proof of snapshot consistency,
+filesystem durability, independent key custody or recovery eligibility.
+
+Tests exercise a synthetic multi-frame package, receipt verification,
+swapped/truncated/tampered envelopes, per-entry digest mismatch and
+failure poisoning. The native shadow object adapter exists but no CLI
+or service runs it. Actual inventory-to-manifest completeness, durable
+publication, capture authorization integration and VSS completion remain
+outstanding. No changes to deployed systems.
