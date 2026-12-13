@@ -114,6 +114,7 @@ func backupSlot(b *vssInterface,slot int)uintptr{
 	return (*[45]uintptr)(unsafe.Pointer(b.vtable))[slot]
 }
 
+//go:uintptrescapes
 func (r *adCopyRequester) call(slot int,args ...uintptr)uintptr{
 	a:=append([]uintptr{uintptr(unsafe.Pointer(r.backup))},args...)
 	hr,_,_:=syscall.SyscallN(backupSlot(r.backup,slot),a...)
@@ -273,20 +274,25 @@ func (r *adCopyRequester) prepare()error{
 	r.stage="prepare_attempted"
 	if err:=r.async(vssPrepareForBackup,"PrepareForBackup");err!=nil{return err}
 	r.stage="prepared"
+	if _,err:=r.writerStatus("prepared");err!=nil{return err}
+	r.stage="prepared_writer_status_observed"
 	return nil
 }
 
 func (r *adCopyRequester) snapshot()error{
-	if r.stage!="prepared"{return fmt.Errorf("VSS not prepared")}
+	if r.stage!="prepared_writer_status_observed"{return fmt.Errorf("VSS preparation and writer status not established")}
 	r.stage="snapshot_attempted"
 	if err:=r.async(vssDoSnapshotSet,"DoSnapshotSet");err!=nil{return err}
 	r.stage="snapshot_created_writer_status_unverified"
+	if _,err:=r.writerStatus("snapshot_created");err!=nil{return err}
+	r.stage="snapshot_writer_status_observed"
 	return nil
 }
 
 // close aborts an unfinished backup and releases its auto-release requester.
-// Explicit owned-snapshot deletion and durable cleanup evidence are a later
-// gate. No backup-success or BackupComplete notification is issued here.
+// Verify absence of each known owned snapshot before release. Durable
+// cleanup evidence and async-interruption reconciliation remain pending.
+// No backup-success or BackupComplete notification is issued here.
 func (r *adCopyRequester) close()error{
 	if r==nil||r.uninitialize==nil{return fmt.Errorf("VSS session already closed")}
 	defer runtime.UnlockOSThread()
@@ -296,6 +302,7 @@ func (r *adCopyRequester) close()error{
 		if r.stage!="initializing"&&r.stage!="metadata_ready"{
 			err=vssOK("AbortBackup",r.call(vssAbortBackup))
 		}
+		if len(r.snapshots)>0{err=errors.Join(err,r.deleteOwnedSnapshots())}
 		if r.metadata{err=errors.Join(err,vssOK("FreeWriterMetadata",r.call(vssFreeWriterMetadata)))}
 		r.backup.release()
 	}

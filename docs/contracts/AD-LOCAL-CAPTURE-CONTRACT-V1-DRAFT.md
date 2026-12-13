@@ -231,3 +231,37 @@ References:
 - https://learn.microsoft.com/windows/win32/vss/simple-shadow-copy-creation-for-backup
 - https://learn.microsoft.com/windows/win32/api/vss/ne-vss-vss_backup_type
 - https://learn.microsoft.com/windows/win32/vss/determining-writer-status
+
+## Writer status, device mapping and owned snapshot deletion
+
+The internal requester now gathers and frees writer status after
+PrepareForBackup and DoSnapshotSet. It requires the same selected writer
+class and instance IDs, no writer HRESULT failure, and appropriate phase
+states. The first draft accepts stable/waiting-for-freeze after prepare,
+stable/waiting-for-backup-complete after snapshot. Missing or duplicate
+status blocks continuation; native state behavior needs lab acceptance.
+
+GetSnapshotProperties uses a checked amd64 SDK structure and the native
+VssFreeSnapshotProperties routine. Each mapping must match the exact
+requester-created set and snapshot ID, original volume, expected member
+count and created state. The initial implementation accepts only local
+HarddiskVolumeShadowCopy device paths, and refuses persistent, exposed,
+no-writers, imported or transportable snapshots. No arbitrary volume or
+device path is accepted as an authoritative capture source.
+
+Incomplete requester close attempts AbortBackup, then nonforced deletion
+of known individual owned snapshot IDs after matching identity, followed
+by exact-ID absence checks. No wildcard, volume-wide or unrelated
+snapshot deletion is performed. Error or unknown state is retained.
+Absence is point-in-time evidence, not proof against a still-pending
+async operation. Durable snapshot ID journaling, interrupted-set
+reconciliation, BackupComplete and actual package capture remain pending.
+No CLI/service invokes the requester. No native VSS side effect has been
+tested. Synthetic tests exercise status and mapping validation only.
+The native uintptr call wrapper now marks pointer arguments as escaping
+for syscall lifetime safety.
+
+References:
+- https://learn.microsoft.com/windows/win32/vss/determining-writer-status
+- https://learn.microsoft.com/windows/win32/api/vss/ns-vss-vss_snapshot_prop
+- https://learn.microsoft.com/windows/win32/api/vsbackup/nf-vsbackup-ivssbackupcomponents-getsnapshotproperties
