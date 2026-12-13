@@ -208,3 +208,36 @@ References:
 - https://learn.microsoft.com/windows/win32/vss/generating-a-backup-set
 - https://learn.microsoft.com/windows/win32/api/vswriter/nf-vswriter-ivsscreatewritermetadata-addexcludefiles
 - https://learn.microsoft.com/windows/win32/api/fileapi/nf-fileapi-findfirstfilew
+
+## Directory services configuration requirements
+
+`guidon-ad.exe ad-services` observes local SCM state for NTDS, DNS, DFSR,
+KDC, Netlogon, ADWS and W32Time. It also inventories CA, DHCP and NPS service
+presence without authorizing their capture. Local registry configuration key
+access is checked without reading values or exporting hives. Missing keys
+are distinct from access errors, and service startup is not proof of health.
+
+For DNS, a fixed bounded read-only query uses Microsoft's documented
+DnsServer management provider through the system Windows PowerShell
+executable and explicitly selected system module. This is an intentional
+provider boundary, not parsing localized CLI text or exposing a generic
+PowerShell runner. It observes zone type, directory integration, reverse
+lookup, auto-creation, optional zone-file declaration, forwarder ordering,
+root-hint fallback and recursion. It identifies non-directory zone data
+and conditional forwarder configuration as separate recovery needs. No DNS
+records, private key material, credentials, security hives or backup data
+are exported. An absent DNS role requires external dependency validation.
+Provider errors are explicit blockers. Output is bounded to 64 KiB and
+must not be treated as complete if that limit is exceeded.
+
+The initial service scope is separate from general Windows OS capture.
+This inventory does not establish complete DNS server settings, DNS record
+coverage, DNSSEC key recovery, security-state portability, registry capture
+or cross-version first-DC recovery. CA, DHCP and NPS require separately
+engineered role-aware profiles. No restore authorization or execution occurs.
+
+References:
+- https://learn.microsoft.com/windows/win32/api/winsvc/nf-winsvc-queryservicestatusex
+- https://learn.microsoft.com/powershell/module/dnsserver/get-dnsserverzone
+- https://learn.microsoft.com/powershell/module/dnsserver/get-dnsserverforwarder
+- https://learn.microsoft.com/powershell/module/dnsserver/get-dnsserverrecursion
