@@ -292,14 +292,14 @@ func (r *adCopyRequester) snapshot()error{
 // close aborts an unfinished backup and releases its auto-release requester.
 // Verify absence of each known owned snapshot before release. Durable
 // cleanup evidence and async-interruption reconciliation remain pending.
-// No backup-success or BackupComplete notification is issued here.
+// A confirmed BackupComplete event is not followed by AbortBackup.
 func (r *adCopyRequester) close()error{
 	if r==nil||r.uninitialize==nil{return fmt.Errorf("VSS session already closed")}
 	defer runtime.UnlockOSThread()
 	defer r.uninitialize.Call()
 	var err error
 	if r.backup!=nil&&r.backup.vtable!=nil{
-		if r.stage!="initializing"&&r.stage!="metadata_ready"{
+		if adVSSAbortRequired(r.stage){
 			err=vssOK("AbortBackup",r.call(vssAbortBackup))
 		}
 		if len(r.snapshots)>0{err=errors.Join(err,r.deleteOwnedSnapshots())}

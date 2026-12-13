@@ -509,3 +509,39 @@ directory-service data and supported restoration are still required.
 No executable invokes capture. Tests use synthetic inventories and
 exercise duplicate ownership, missing/extra manifest entries and
 refusal paths; native SYSVOL junction capture remains untested.
+
+## VSS recovery documents and completion primitives
+
+The same native requester retrieves the exact selected writer metadata
+documents with IVssExamineWriterMetadata::SaveAsXML (SDK slot 12).
+Each document is checked against its native writer class and instance
+identity. The wire representation is exact BSTR UTF-16LE code units
+without its terminator or an added BOM, not reserialized XML. A
+bounded individual and aggregate length protects memory use. The
+encrypted manifest's writer/<instance UUID> logical entries and
+requester_xml entry use this representation. No documents are written
+to plaintext files by these methods.
+
+SetBackupSucceeded is provided for each explicit selected component.
+The coordinator must establish full component data coverage and
+protected storage before calling it. The final requester XML is read
+after these flags and PostSnapshot, as documented by Microsoft.
+BackupComplete is separately gated on successful persistence of the
+final document/package, followed by selected writer-status validation.
+A failed persistence callback does not dispatch BackupComplete.
+A confirmed completion event is not subsequently aborted, even if
+post-completion writer status fails; owned snapshot cleanup still runs.
+
+These are internal native primitives only. A successful callback is
+not itself evidence of protected durability or complete coverage.
+No caller currently sets component success or dispatches completion.
+The actual coordinator must bind the same-session source inventory,
+all writer metadata, protected package persistence, signed authorization,
+durable snapshot IDs and exact completion evidence. If completion is
+attempted but its result is unknown, reconciliation is required; abort
+does not undo a completed event. Native VSS side effects remain untested.
+
+References:
+- https://learn.microsoft.com/windows/win32/vss/overview-of-actual-backup-of-files
+- https://learn.microsoft.com/windows/win32/api/vsbackup/nf-vsbackup-ivssbackupcomponents-setbackupsucceeded
+- https://learn.microsoft.com/windows/win32/api/vsbackup/nf-vsbackup-ivssbackupcomponents-backupcomplete
