@@ -118,3 +118,34 @@ without an explicit destination is observational only. Exact canonical
 capture scope, all unresolved boundaries, DNS/security coverage, required
 MFA and independently provisioned trust must still be resolved before
 protected execution. No legacy Windows backup path is changed.
+
+## Protected AD trust and permanent replay records
+
+The AD profile has its own HKLM 64-bit LocalADCapture/Trust and
+LocalADCapture/State registry namespaces beneath the Guidon product key.
+The internal trust reader requires exact protected Administrators-owned
+ACLs, raw 32-byte JobPublicKey and ApprovalPublicKey values, and corresponding
+71-byte JobKeyPin and ApprovalKeyPin binary SHA-256 strings. Distinct keys
+and matching pins are mandatory. No legacy fallback or trust provisioning
+command is added.
+
+Five pre-provisioned protected state parents (Operations, Jobs, Approvals,
+Nonces, Destinations) hold create-once nonvolatile keys. All five keys for
+one operation contain identical canonical identifier/digest records; nonce
+claims use SHA-256 of the canonical nonce text. No complete plaintext job,
+approval or nonce is stored. Each creation uses the existing native
+RegCreateKeyExW/RegSetValueExW/RegFlushKey helper. Failure retains all prior
+claims; the code never overwrites or deletes an existing key. Readback
+requires all five matching exact records, and any orphan or mismatch holds
+the state. A complete claim is consumed, never restart permission.
+
+This slice adds internal primitives only, with synthetic fault-injection
+tests for interrupted prefixes and mismatched records. No service or CLI
+can call them. Actual administrator provisioning, native token checks,
+authority/MFA validation and live scope matching are still required.
+Registry enumeration is bounded and non-atomic. Parent ACLs are checked,
+but independent child ACL/reconciliation review and serialization remain
+necessary. AD claims alone cannot prevent legacy full-system capture,
+external backup products or storage administrators from accessing a disk.
+A shared ownership boundary and cross-profile conflict validation must be
+established before native capture. No claims have been created on DC16.
