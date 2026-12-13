@@ -88,15 +88,23 @@ func validateADOwnershipObservation(legacy StateObservation,native BackupOwnersh
 // provisioning still needs a defined empty legacy-state policy.
 // No caller may use this observation as permission to execute.
 func inspectADWorkerAdmission(expectedSID string,job,jobSig,approval,approvalSig []byte)(out ADWorkerAdmissionObservation,err error){
-	out.AuthorizationState="not_established"
-	out.OwnershipState="not_established"
-	out.CaptureState="not_performed"
-	out.VerificationState="not_established"
 	worker,err:=ObserveWorkerIdentity(expectedSID)
 	if err!=nil{return out,err}
 	ownershipLock,err:=acquireSharedCaptureLock(worker.SID)
 	if err!=nil{return out,err}
 	defer func(){err=errors.Join(err,ownershipLock.close())}()
+	return inspectADWorkerAdmissionLocked(worker,job,jobSig,approval,approvalSig,func(p ADCaptureJob)(ADCaptureContract,error){return InspectADCaptureContract(p.DestinationDrive,p.MinimumAvailableBytes)},nil)
+}
+
+// Caller retains the shared ownership lock until the entire native session
+// ends. The optional reservation callback is internal and receives the
+// freshly verified evidence and exact same-session contract.
+func inspectADWorkerAdmissionLocked(worker WorkerIdentity,job,jobSig,approval,approvalSig []byte,inspect func(ADCaptureJob)(ADCaptureContract,error),reserve func(ADCaptureSignatureEvidence,adReplayRecord,ADCaptureContract,int)error)(out ADWorkerAdmissionObservation,err error){
+	out.AuthorizationState="not_established"
+	out.OwnershipState="not_established"
+	out.CaptureState="not_performed"
+	out.VerificationState="not_established"
+	if inspect==nil{return out,fmt.Errorf("AD scope observer required")}
 	trust,err:=loadADProvisionedTrust(worker.SID)
 	if err!=nil{return out,err}
 	profile,err:=loadADReviewedProfileDigest(worker.SID)
@@ -105,7 +113,7 @@ func inspectADWorkerAdmission(expectedSID string,job,jobSig,approval,approvalSig
 	if err!=nil{return out,err}
 	p:=e.Job
 	if p.WorkerSID!=worker.SID||p.ProfileSHA256!=profile{return out,fmt.Errorf("AD request differs from installed worker or profile")}
-	contract,err:=InspectADCaptureContract(p.DestinationDrive,p.MinimumAvailableBytes)
+	contract,err:=inspect(p)
 	if err!=nil{return out,err}
 	if err:=matchADCaptureScopeCandidate(p,contract,worker,profile);err!=nil{return out,err}
 	// Refuse actual scope and service blockers separately from the stable
@@ -138,6 +146,7 @@ func inspectADWorkerAdmission(expectedSID string,job,jobSig,approval,approvalSig
 	if err!=nil{return out,err}
 	// An approval can expire during registry enumeration.
 	if _,err:=VerifyADCaptureArtifacts(job,jobSig,approval,approvalSig,currentTrust,time.Now().UTC());err!=nil{return out,err}
+	if reserve!=nil{if err:=reserve(e,record,contract,count);err!=nil{return out,err}}
 	out.OperationID=p.OperationID
 	out.JobSHA256=e.JobSHA256
 	out.ApprovalSHA256=e.ApprovalSHA256

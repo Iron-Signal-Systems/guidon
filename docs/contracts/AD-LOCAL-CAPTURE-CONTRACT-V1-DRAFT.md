@@ -570,3 +570,36 @@ partial observations. Protected job admission/reservation, durable
 snapshot journal and storage/key provisioning are not yet wired to
 this coordinator; no live native capture is enabled. Cleanup errors
 are retained and successful requester release is not crash proof.
+
+## Same-session admission and pre-prepare journal
+
+The worker admission checks share a lock-held implementation with the
+new internal same-session review/reservation hooks. These hooks retain
+the shared mutex, independently verify job/approval/profile and live
+scope, check legacy ownership and replay state, exclude every observed
+AD source and WSB critical-volume physical disk from the destination,
+recheck signatures after the critical-volume query, and create the
+five permanent replay claims. Critical volumes are used for destination
+safety only, not added to the AD snapshot or captured as OS backups.
+The native coordinator can use reviewAndReserve and journal as its
+first two hooks; no executable calls them yet.
+
+The new protected HKLM64 LocalADCapture\\State\\SnapshotJournals parent
+must be independently provisioned with the existing state owner/DACL
+profile. A create-only journal records exact operation/claim digest,
+set ID, sorted source-volume/snapshot IDs and observation time before
+PrepareForBackup. It requires the exact five reconciled replay claims,
+writes using RegFlushKey, reopens and verifies canonical bytes. No
+raw signed job, nonce, protected file data or device path is persisted.
+Oversized journals are refused rather than truncated. A partial claim
+or journal remains held. The initial lab profile refuses any earlier
+AD claims or journals, including on unrelated destinations, until a
+reviewed terminal cleanup/reconciliation authority is implemented.
+This is a deliberately restrictive first-capture gate, not the final
+recurring backup policy. The current legacy conflict path continues
+to check AD replay claims; cross-destination crash-history integration
+is still required before enabling these hooks.
+
+Coverage, actual privilege/ACL provisioning, protected key provisioning,
+completion evidence and native capture acceptance remain unestablished.
+The journal does not assert that a snapshot was created or deleted.
