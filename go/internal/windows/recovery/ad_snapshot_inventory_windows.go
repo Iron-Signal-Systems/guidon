@@ -108,7 +108,7 @@ func (r *adShadowReader) checkedDirectoryPath(root string,parts []string)(string
 	if err:=check(dir);err!=nil{return "",err}
 	for _,part:=range parts{
 		dir=adJoinNative(dir,part)
-		if err:=check(dir);err!=nil{return nil,err}
+		if err:=check(dir);err!=nil{return "",err}
 	}
 	return dir,nil
 }

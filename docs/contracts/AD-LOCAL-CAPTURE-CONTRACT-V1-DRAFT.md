@@ -321,3 +321,29 @@ SACL access. The requester is still not wired to actual capture.
 References:
 - https://learn.microsoft.com/windows/win32/api/winbase/nf-winbase-backupread
 - https://learn.microsoft.com/windows/win32/api/winbase/ns-winbase-win32_stream_id
+
+## Draft encrypted recovery stream
+
+The initial standalone encryption profile is local-ad-aes256gcm-rsa-oaep-sha256-v1-draft.
+A fresh random AES-256 data key per envelope is wrapped with a separately
+pinned canonical RSA 3072–4096-bit public recipient key (e=65537), using
+RSA-OAEP/SHA-256. Private recipient material is not needed for capture.
+A fixed versioned header binds the recipient pin, caller-supplied
+operation binding digest and nonce prefix. The OAEP label binds the
+header prefix. Each AES-GCM frame authenticates header hash, sequence and
+length; an authenticated zero-length terminal frame and exact EOF are
+mandatory. Frames are at most 256 KiB; a 1 TiB provisional maximum and
+caller-supplied lower budget bound resource use. No plaintext spool is
+created. Finish is explicit, and failure cannot be finalized.
+
+Independent verification uses the recipient private key to authenticate
+all frames and calculate the plaintext digest/length without emitting
+plaintext. Recipient key possession does not authenticate the producer;
+a signed manifest and externally retained expected digest are still
+required. This is an internal stream primitive, not the final manifest,
+package publication or recovery-set acceptance format. The profile,
+limits, trust provisioning and off-host private-key custody are proposed,
+not approved or deployed. No FIPS/CJIS validated-module claim is made.
+The crypto module and regulated profile must be separately established.
+The prior shadow-path refactor compile error (nil returned for string)
+is corrected in the same change.
