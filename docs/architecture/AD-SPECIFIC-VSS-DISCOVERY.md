@@ -245,3 +245,36 @@ References:
 ## Consolidated capture contract
 
 See [Dedicated local AD capture contract v1](../contracts/AD-LOCAL-CAPTURE-CONTRACT-V1-DRAFT.md). The command `ad-capture-contract` consolidates the existing preview and service evidence and is always execution-blocked. Optional storage checks do not authorize a capture.
+
+## Native DC16 consolidated discovery — 2026-12-13
+
+Operator-reported elevated execution of `guidon-ad.exe ad-capture-contract`
+built from c72e8aa78689fba1ddd95f17ae2934940f6d348f, whose Windows CI
+run 49104600664 completed successfully.
+
+- Host DC16, Windows build 14393, primary domain controller, iss.local.
+- Domain GUID d0cf5e8e-48c6-4ede-9e21-360fce9a41f2 matches earlier discovery.
+- Run started 11:59:48.9056535 UTC, duration 20.700238 seconds.
+- Registry, NTDS and DFS Replication service writers each declared one component.
+- All seven core services reported running. CA, DHCP and NPS not installed.
+- Ten DNS zones: seven directory-integrated and three non-directory reverse zones.
+- All six configured AD paths correlated with related writer roots.
+- No reported scope or service blockers. 22 live file matches.
+- Three live preview issues, all recursive reparse boundaries under SYSVOL:
+  domain/DfsrPrivate, staging areas/iss.local, sysvol/iss.local.
+  The preview correctly did not intentionally traverse these boundaries.
+  Their targets, exclusion semantics and preservation requirements remain
+  unverified; no general exception for SYSVOL or junctions is authorized.
+- Contract state capture_execution_blocked; authorization and capture
+  not_performed. No destination requested.
+- Operator-reported report: C:/Guidon-Test/ad-capture-contract.json,
+  72728 bytes, SHA256
+  C53879459EA68A1AB0EED93C011A6F0C1E8F729CE15AAA94C5DA85386C721E48.
+
+Native discovery execution accepted; live preview coverage remains blocked.
+This record is based on console output, not independent inspection of the
+complete report. Next inspect the three reparse descriptors and correlate
+their targets with existing selected roots, actual matches and exclusions.
+Do not rerun the full discovery or modify junctions merely to collect this
+evidence. No snapshot, capture, restore or complete recovery acceptance
+was performed.
