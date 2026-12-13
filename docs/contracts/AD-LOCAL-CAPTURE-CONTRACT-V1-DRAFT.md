@@ -712,3 +712,35 @@ No executable calls the runner; authenticated transient producer-key
 delivery and destination ACL/custody checks must be integrated before
 a native DC test. Simulated native tests require that candidate mode
 never dispatches completion even on a successful publication.
+
+## Dedicated candidate worker and local transient ingress
+
+The recovery-worker binary now has a dedicated demand-start
+service-ad-candidate SCM mode and submit-ad-candidate client. Service
+registration and start remain administrative steps; no installer
+starts it automatically. The service must execute as the exact
+gMSA, receives one bounded message through a first-instance local
+named pipe with a protected SYSTEM/Administrators/worker DACL and
+remote-client rejection, and has a two-minute admission deadline.
+The client verifies the pipe server PID against the fixed running
+SCM service and checks its process-token SID before sending. It uses
+identification-only security QoS to refuse server impersonation of the
+administrator. The binary frame contains GADJOB01, four little-endian
+uint32 artifact lengths, a 36-byte receipt signature UUID, 32-byte
+producer seed, then exact job/signature/approval/signature bytes.
+Secrets are accepted from stdin by the client, never arguments,
+registry or log. The message and owned private buffers are cleared
+best effort. Signed authority, scope and operation validation remain
+mandatory after transport. No remote pipe or generic command endpoint
+is enabled. The result event includes candidate stage/count/digest
+evidence only; submission does not mean capture success.
+
+The destination volume root must have exact native-normalized
+protected owner/DACL O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)
+(A;OICI;0x1201bf;;;WORKER-SID) before reservation and before package
+creation. This strict initial profile is not an automatic ACL change
+or WORM guarantee. The administrator must prepare a fresh dedicated
+disk, verify inheritance, and retain independent custody. No existing
+G: or H: recovery disk is selected or altered. Native pipe transport,
+root ACL normalization, service registration, producer-key custody
+and DC16 capture must still be tested; CI is not native DC acceptance.

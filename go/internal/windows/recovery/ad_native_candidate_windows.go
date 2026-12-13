@@ -20,15 +20,18 @@ import (
 // BackupComplete. Caller must independently approve this candidate-only
 // profile, destination ACL/custody and transient producer-key ingress.
 // A normal backup is not established by any result of this function.
-type adNativeCandidateResult struct {
+type ADNativeCandidateResult struct {
 	Session ad.ADCopySessionResult
 	Publication adLocalPublicationEvidence
 	Coverage adCaptureCoverageReport
 	State string
 }
 
-func runADNativeCandidate(expectedSID string,job,jobSig,approval,approvalSig []byte,private ed25519.PrivateKey,signatureID string,maxBytes,maxObjectBytes uint64)(out adNativeCandidateResult,err error){
+// RunADNativeCandidate is the dedicated candidate-service entry. The
+// caller supplies independently authenticated, transient material.
+func RunADNativeCandidate(expectedSID string,job,jobSig,approval,approvalSig []byte,private ed25519.PrivateKey,signatureID string,maxBytes,maxObjectBytes uint64)(out ADNativeCandidateResult,err error){
 	out.State="candidate_not_established"
+	if _,err:=ObserveWorkerIdentity(expectedSID);err!=nil{return out,err}
 	if !nonzeroUUID(signatureID,true)||maxBytes==0||maxBytes>adEnvelopeMaxBytes||maxObjectBytes==0||maxObjectBytes>maxBytes{
 		return out,fmt.Errorf("invalid candidate limits or signature identity")
 	}

@@ -111,6 +111,7 @@ func createADLocalPackage(job ADCaptureJob,identity adRecoveryManifest,recipient
 	if layout.DiskID!=job.DestinationDiskID{return nil,fmt.Errorf("local destination disk changed")}
 	if err:=validateCapacity(target,job.MinimumAvailableBytes);err!=nil{return nil,err}
 	if err:=requireFresh(g);err!=nil{return nil,err}
+	if err:=verifyADDestinationCustody(g,job.WorkerSID);err!=nil{return nil,err}
 	return createADLocalPackageAt(g,identity,recipientDER,pin,limit)
 }
 

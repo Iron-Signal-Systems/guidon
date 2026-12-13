@@ -91,6 +91,7 @@ func (s *adSessionAdmission)reviewAndReserve(inventory ad.VSSInventory)([]string
 			root,disk,err:=adLocalDestinationIdentity(e.Job)
 			if err!=nil{return err}
 			if c.Destination==nil||root!=c.Destination.Target.VolumeGUID||disk!=c.Destination.Target.DiskNumber{return fmt.Errorf("AD destination changed since scope observation")}
+			if err:=verifyADDestinationCustody(root,s.worker.SID);err!=nil{return err}
 			// Consume once; any failure after this point is a held operation.
 			r,err=newADReplayRecord(current,time.Now().UTC())
 			if err!=nil{return err}

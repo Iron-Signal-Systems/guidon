@@ -14,6 +14,12 @@ import (
 )
 
 func main() {
+	if len(os.Args)>1 && (os.Args[1]=="service-ad-candidate"||os.Args[1]=="submit-ad-candidate"){
+		var err error
+		if os.Args[1]=="service-ad-candidate"{err=runADCandidateService(os.Args[2:])}else{err=submitADCandidate(os.Args[2:])}
+		if err!=nil{fmt.Fprintln(os.Stderr,err);os.Exit(1)}
+		return
+	}
 	if len(os.Args)==2 && os.Args[1]=="backup-ownership" {
 		o,err:=recovery.InspectBackupOwnership()
 		if err!=nil {fmt.Fprintln(os.Stderr,err);os.Exit(1)}
