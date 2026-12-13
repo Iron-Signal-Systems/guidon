@@ -413,3 +413,33 @@ failure poisoning. The native shadow object adapter exists but no CLI
 or service runs it. Actual inventory-to-manifest completeness, durable
 publication, capture authorization integration and VSS completion remain
 outstanding. No changes to deployed systems.
+
+## Local create-only package storage
+
+A fresh, validated destination GUID root contains a single directory
+Guidon-AD-<operation UUIDv7>. The native writer rechecks drive/volume,
+physical disk identity, capacity and freshness before creating it.
+The caller must independently establish the full destination exclusion,
+protected ACL and reservation/ownership gates. Existing directories,
+including interrupted ones, are never reused, overwritten or deleted.
+The root and operation directory are held against deletion. Fixed
+create-new members are data.gad, manifest.gad, receipt.json and
+receipt.sig. Each is flushed and closed. Native readback refuses
+reparse leaves, cross-volume and multiple-link files, verifies size,
+identity and ciphertext/receipt SHA-256, and holds read handles
+against write/delete during candidate commit. Exact directory membership
+is required. A final create-new commit.json is flushed and read back
+only after the four members pass. The marker binds operation and both
+receipt and signature digests; its state is explicitly
+candidate_files_flushed_volume_durability_unverified.
+
+This does not assert power-loss-safe publication: volume/directory
+metadata durability, ACL provisioning, persistent reconciliation and
+independent recipient-key verification remain separate requirements.
+An existing marker alone cannot establish validity; independent
+receipt pin/digest and package verification remain required. No automatic
+repair or resume occurs. No native capture caller is enabled.
+Windows CI tests use ordinary temporary directories with synthetic
+payloads, test independent package verification, refusal to overwrite,
+and interrupted directory retention. Production GUID volume and gMSA
+access remain untested. No live destination is touched.
