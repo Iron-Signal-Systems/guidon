@@ -639,3 +639,30 @@ No actual gMSA or volume flush test is implied. No executable is enabled.
 References:
 - https://learn.microsoft.com/windows/win32/secauthz/sacl-access-right
 - https://learn.microsoft.com/windows/win32/api/securitybaseapi/nf-securitybaseapi-adjusttokenprivileges
+
+## Operation-bound producer and independent security-stream comparison
+
+A transient in-memory producer now binds the independently pinned key
+to the exact operation, job and approval digests and reviewed profile.
+Only local package finalization can consume it. The admission-side
+finalizer requires the held lock, reservation and journal, verifies
+the manifest against the reserved operation, and reloads protected
+trust before signing. Any attempted finalization consumes and clears
+the owned key buffer, including refusal. Go memory erasure is best
+effort. No private key file, registry value, command argument or
+environment-variable ingress is introduced. Authenticated delivery
+and actual producer custody remain outstanding; no executable calls
+this boundary. Component coverage remains a prerequisite.
+
+The production native BackupRead reader independently retrieves the
+owner, group, DACL and SACL security descriptor via GetSecurityInfo
+on the same mapped shadow handle. It requires a valid self-relative
+descriptor and exact byte equality with the captured security stream.
+A mismatch or unavailable full descriptor invalidates the object.
+This initial conservative comparison may refuse semantically equal
+descriptors with different binary representations; native acceptance
+must establish whether that occurs, and any correction must compare
+actual security semantics rather than skip SACL verification. The
+ordinary temporary-file test still tests transport only; the new
+synthetic test covers comparison refusal. No production SACL capture
+claim is made before native acceptance.

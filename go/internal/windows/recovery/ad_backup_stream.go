@@ -44,6 +44,13 @@ type adBackupStreamEvidence struct {
 // the whole object. The caller must discard/hold unpublished partial data.
 // No file, plaintext spool, compression or encryption is created here.
 func copyADBackupStream(src io.Reader,dst io.Writer,maxBytes uint64,kind string)(adBackupStreamEvidence,error){
+	return inspectADBackupStream(src,dst,maxBytes,kind,nil)
+}
+
+// The production native reader supplies an independent security-descriptor
+// check. Synthetic framing tests and the ordinary-file transport test
+// do not establish SACL coverage.
+func inspectADBackupStream(src io.Reader,dst io.Writer,maxBytes uint64,kind string,securityCheck func([]byte)error)(adBackupStreamEvidence,error){
 	var out adBackupStreamEvidence
 	if src==nil||dst==nil||maxBytes<adBackupHeaderBytes||maxBytes>1<<63-1||
 		(kind!="file"&&kind!="directory"&&kind!="reparse"){
@@ -80,10 +87,21 @@ func copyADBackupStream(src io.Reader,dst io.Writer,maxBytes uint64,kind string)
 		}
 		if _,err:=sink.Write(header);err!=nil{return out,err}
 		if _,err:=sink.Write(name[:nameSize]);err!=nil{return out,err}
-		limited:=&io.LimitedReader{R:src,N:int64(size)}
-		written,err:=io.CopyBuffer(sink,limited,buffer)
-		if err!=nil{return out,err}
-		if uint64(written)!=size||limited.N!=0{return out,fmt.Errorf("incomplete backup stream body")}
+		if id==adBackupSecurity&&securityCheck!=nil{
+			body:=make([]byte,int(size))
+			err:=func()error{
+				defer clear(body)
+				if _,err:=io.ReadFull(src,body);err!=nil{return err}
+				if err:=securityCheck(body);err!=nil{return err}
+				return adEnvelopeWrite(sink,body)
+			}()
+			if err!=nil{return out,err}
+		}else{
+			limited:=&io.LimitedReader{R:src,N:int64(size)}
+			written,err:=io.CopyBuffer(sink,limited,buffer)
+			if err!=nil{return out,err}
+			if uint64(written)!=size||limited.N!=0{return out,fmt.Errorf("incomplete backup stream body")}
+		}
 		out.Bytes+=prefix+size
 		out.StreamCount++
 		switch id{

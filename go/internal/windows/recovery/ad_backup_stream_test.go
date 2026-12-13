@@ -63,3 +63,17 @@ func TestADBackupStreamSinkFailure(t *testing.T){
 		t.Fatal("failed write reported success")
 	}
 }
+
+func TestADBackupSecurityIndependentComparison(t *testing.T){
+	expected:=bytes.Repeat([]byte{0x41},32)
+	raw:=adTestBackupStream(adBackupSecurity,nil,expected)
+	var dst bytes.Buffer
+	check:=func(b []byte)error{
+		if !bytes.Equal(b,expected){return errors.New("descriptor mismatch")}
+		return nil
+	}
+	out,err:=inspectADBackupStream(bytes.NewReader(raw),&dst,1024,"directory",check)
+	if err!=nil||out.SecurityStreams!=1||!bytes.Equal(dst.Bytes(),raw){t.Fatalf("security comparison %+v %v",out,err)}
+	raw[len(raw)-1]^=1
+	if out,err:=inspectADBackupStream(bytes.NewReader(raw),io.Discard,1024,"directory",check);err==nil||out.SHA256!=""{t.Fatal("mismatched security descriptor accepted")}
+}

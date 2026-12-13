@@ -5,6 +5,7 @@
 package recovery
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -127,11 +128,44 @@ func captureADShadowObject(r *adShadowReader,original,kind string,dst io.Writer,
 	reader,err:=newADNativeBackupReader(handle)
 	if err!=nil{return out,err}
 	defer func(){err=errors.Join(err,reader.close());if err!=nil{out.State="capture_incomplete"}}()
-	out.Streams,err=copyADBackupStream(reader,dst,maxBytes,kind)
+	// Independently request owner, group, DACL and SACL from the very
+	// same immutable shadow handle. No ACL-only fallback.
+	expected,err:=readADFullSecurityDescriptor(handle)
+	if err!=nil{return out,err}
+	defer clear(expected)
+	out.Streams,err=inspectADBackupStream(reader,dst,maxBytes,kind,func(body []byte)error{
+		if !bytes.Equal(body,expected){return fmt.Errorf("native backup security stream differs from independently observed full descriptor")}
+		return nil
+	})
 	if err!=nil{return out,err}
 	if kind=="file"&&out.SizeBytes>0&&out.Streams.DataStreams==0&&out.Streams.SparseBlocks==0{
 		return out,fmt.Errorf("nonempty file has no observed data stream")
 	}
 	out.State="backup_stream_written_coverage_unverified"
 	return out,nil
+}
+
+// GetSecurityInfo returns a self-relative descriptor in a LocalFree-owned
+// allocation. Exact bytes are required by this first conservative profile;
+// legitimate representation differences are held for review, not ignored.
+// https://learn.microsoft.com/windows/win32/api/aclapi/nf-aclapi-getsecurityinfo
+func readADFullSecurityDescriptor(handle syscall.Handle)([]byte,error){
+	get:=registryAPI.NewProc("GetSecurityInfo")
+	length:=registryAPI.NewProc("GetSecurityDescriptorLength")
+	valid:=registryAPI.NewProc("IsValidSecurityDescriptor")
+	free:=kernel.NewProc("LocalFree")
+	for _,p:=range []*syscall.LazyProc{get,length,valid,free}{if err:=p.Find();err!=nil{return nil,err}}
+	var descriptor uintptr
+	// SE_FILE_OBJECT=1, OWNER|GROUP|DACL|SACL_SECURITY_INFORMATION=15.
+	rc,_,_:=get.Call(uintptr(handle),1,15,0,0,0,0,uintptr(unsafe.Pointer(&descriptor)))
+	if descriptor!=0{defer free.Call(descriptor)}
+	if rc!=0{return nil,fmt.Errorf("read complete shadow security descriptor: %w",syscall.Errno(rc))}
+	if descriptor==0{return nil,fmt.Errorf("null shadow security descriptor")}
+	ok,_,_:=valid.Call(descriptor)
+	if ok==0{return nil,fmt.Errorf("invalid shadow security descriptor")}
+	n,_,_:=length.Call(descriptor)
+	if n<20||n>1<<20{return nil,fmt.Errorf("shadow security descriptor size outside bounds")}
+	body:=unsafe.Slice((*byte)(unsafe.Pointer(descriptor)),int(n))
+	if body[0]!=1||body[3]&0x80==0{return nil,fmt.Errorf("shadow security descriptor is not self-relative")}
+	return append([]byte(nil),body...),nil
 }
