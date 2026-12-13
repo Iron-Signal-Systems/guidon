@@ -91,3 +91,39 @@ func captureADSessionPackage(w *adPackageWriter,contract ADCaptureContract,maps 
 func confirmADCompleteComponentCoverage(plan adSnapshotCapturePlan)error{
 	return fmt.Errorf("complete AD component recovery coverage not established (inventory state %s)",plan.State)
 }
+
+// ADScopeDiagnostics contains only digests and counts, never raw source
+// paths, registry values, writer XML, or protected file contents.
+type ADScopeDiagnostics struct {
+	ScopeSHA256 string `json:"scope_sha256"`
+	Sections map[string]string `json:"sections"`
+	WriterBlockers int `json:"writer_blockers"`
+	ServiceBlockers int `json:"service_blockers"`
+}
+func InspectADScopeDigests(c ADCaptureContract)(out ADScopeDiagnostics,err error){
+	scope,hash,err:=BuildADCaptureScopeCandidate(c)
+	if err!=nil{return out,err}
+	raw,err:=json.Marshal(scope)
+	if err!=nil{return out,err}
+	var fields map[string]json.RawMessage
+	if err:=json.Unmarshal(raw,&fields);err!=nil{return out,err}
+	out.ScopeSHA256=hash
+	out.Sections=make(map[string]string,len(fields))
+	for name,b:=range fields{out.Sections[name]=digest(b)}
+	out.WriterBlockers=len(c.Preview.Boundary.Candidate.Blockers)
+	out.ServiceBlockers=len(c.Services.Blockers)
+	return out,nil
+}
+
+// InspectADWorkerFullScope does not admit a job, access signing keys,
+// reserve state, define a snapshot or publish any data to the destination.
+func InspectADWorkerFullScope(sid,drive string,minimum uint64)(out ADScopeDiagnostics,err error){
+	if _,err:=ObserveWorkerIdentity(sid);err!=nil{return out,err}
+	err=ad.InspectADFullCandidateMetadata(func(inventory ad.VSSInventory)error{
+		c,err:=inspectADSameSessionContract(inventory,ADCaptureJob{DestinationDrive:drive,MinimumAvailableBytes:minimum})
+		if err!=nil{return err}
+		out,err=InspectADScopeDigests(c)
+		return err
+	})
+	return out,err
+}
