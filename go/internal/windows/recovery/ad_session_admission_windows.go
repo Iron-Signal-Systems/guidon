@@ -67,18 +67,25 @@ func (s *adSessionAdmission)reviewAndReserve(inventory ad.VSSInventory)([]string
 	if s==nil||s.lock==nil||!s.lock.owned||s.reserved{return nil,fmt.Errorf("AD capture admission not available")}
 	_,err:=inspectADWorkerAdmissionLocked(s.worker,s.job,s.jobSig,s.approval,s.approvalSig,
 		func(p ADCaptureJob)(ADCaptureContract,error){return inspectADSameSessionContract(inventory,p)},
-		func(e ADCaptureSignatureEvidence,r adReplayRecord,c ADCaptureContract,count int)error{
+		func(e ADCaptureSignatureEvidence,r adReplayRecord,c ADCaptureContract,count int)(err error){
+			stage:="initial_journal_history"
+			defer func(){if err!=nil{err=&adAdmissionStageError{stage,err}}}()
 			if err:=inspectADInitialJournalHistory(s.worker.SID,count);err!=nil{return err}
+			stage="reservation_package_trust"
 			packageTrust,err:=loadADPackageTrust(s.worker.SID)
 			if err!=nil{return err}
 			if packageTrust.ProfileSHA256!=r.ProfileSHA256{return fmt.Errorf("AD package trust profile mismatch")}
 			// Probe existing privileges before consuming the operation.
+			stage="read_token_privileges"
 			if err:=withADReadToken(func()error{return nil});err!=nil{return err}
+			stage="critical_volume_provider"
 			critical,err:=providerCriticalVolumes()
 			if err!=nil{return err}
+			stage="source_volume_exclusion"
 			volumes,err:=adCaptureSourceVolumes(c,critical)
 			if err!=nil{return err}
 			// Recheck trust and expiry after the slow critical-volume query.
+			stage="reservation_authority_recheck"
 			trust,err:=loadADProvisionedTrust(s.worker.SID)
 			if err!=nil{return err}
 			profile,err:=loadADReviewedProfileDigest(s.worker.SID)
@@ -88,13 +95,17 @@ func (s *adSessionAdmission)reviewAndReserve(inventory ad.VSSInventory)([]string
 			if current.JobSHA256!=e.JobSHA256||current.ApprovalSHA256!=e.ApprovalSHA256||profile!=r.ProfileSHA256||trust.JobPin!=packageTrust.JobPin||trust.ApprovalPin!=packageTrust.ApprovalPin{
 				return fmt.Errorf("AD admission authority or profile changed")
 			}
+			stage="destination_identity"
 			root,disk,err:=adLocalDestinationIdentity(e.Job)
 			if err!=nil{return err}
 			if c.Destination==nil||root!=c.Destination.Target.VolumeGUID||disk!=c.Destination.Target.DiskNumber{return fmt.Errorf("AD destination changed since scope observation")}
+			stage="destination_custody"
 			if err:=verifyADDestinationCustody(root,s.worker.SID);err!=nil{return err}
 			// Consume once; any failure after this point is a held operation.
+			stage="reservation_record"
 			r,err=newADReplayRecord(current,time.Now().UTC())
 			if err!=nil{return err}
+			stage="durable_replay_claims"
 			if err:=reserveADReplayRecord(r);err!=nil{return err}
 			s.record=r;s.evidence=current;s.contract=c;s.volumes=volumes;s.packageTrust=packageTrust;s.reserved=true
 			return nil
