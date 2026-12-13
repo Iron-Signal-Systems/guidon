@@ -102,3 +102,31 @@ The remaining capture-planning gates include selected component closure
 alternate source semantics, recursive mount-point coverage, source and
 destination identity, writer status, signed capture scope and recovery
 compatibility. No backup or restore operation is authorized.
+
+## AD core selection candidate
+
+`guidon-ad.exe vss-ad-selection` is an observational planning step.
+The initial DFSR-based SYSVOL profile seeds the NTDS, DFS Replication and
+Registry writer classes by stable writer IDs, requires exactly one observed
+instance of each, and includes the entire component set of each participating
+writer. Declared dependencies extend participation transitively; missing or
+ambiguous dependencies block the candidate. A bounded monotonic writer queue
+handles dependency cycles without recursively traversing them forever. Logical
+component paths distinguish explicit candidates and descendants implicitly
+included through the outermost selectable ancestor. No AddComponent is called.
+
+Whole-writer selection is deliberately conservative, not minimal. DFSR may
+include replicated folders unrelated to SYSVOL. Registry writer metadata
+does not authorize a wholesale registry transplant. DNS non-directory zones,
+server settings, security dependencies, writer exclusions, actual file and
+volume coverage, writer health, restore compatibility and exact authorization
+remain independent gates. This candidate is not a supported Microsoft
+AD-only recovery procedure. Microsoft documents system-state backup/restore
+for its NTDS writer; any alternative first-DC recovery needs its own evidence.
+Other role-specific writers (e.g. CA, DHCP, NPS) require service-aware policy.
+No backup or restore execution is enabled.
+
+References:
+- https://learn.microsoft.com/windows/win32/vss/in-box-vss-writers
+- https://learn.microsoft.com/windows/win32/vss/working-with-selectability-for-backup
+- https://learn.microsoft.com/windows/win32/api/vsbackup/nf-vsbackup-ivssbackupcomponents-addcomponent
