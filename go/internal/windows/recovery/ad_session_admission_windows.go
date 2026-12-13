@@ -24,6 +24,7 @@ type adSessionAdmission struct {
 	record adReplayRecord
 	evidence ADCaptureSignatureEvidence
 	contract ADCaptureContract
+	packageTrust adPackageTrust
 	volumes []string
 	reserved,journaled bool
 }
@@ -68,6 +69,11 @@ func (s *adSessionAdmission)reviewAndReserve(inventory ad.VSSInventory)([]string
 		func(p ADCaptureJob)(ADCaptureContract,error){return inspectADSameSessionContract(inventory,p)},
 		func(e ADCaptureSignatureEvidence,r adReplayRecord,c ADCaptureContract,count int)error{
 			if err:=inspectADInitialJournalHistory(s.worker.SID,count);err!=nil{return err}
+			packageTrust,err:=loadADPackageTrust(s.worker.SID)
+			if err!=nil{return err}
+			if packageTrust.ProfileSHA256!=r.ProfileSHA256{return fmt.Errorf("AD package trust profile mismatch")}
+			// Probe existing privileges before consuming the operation.
+			if err:=withADReadToken(func()error{return nil});err!=nil{return err}
 			critical,err:=providerCriticalVolumes()
 			if err!=nil{return err}
 			volumes,err:=adCaptureSourceVolumes(c,critical)
@@ -79,7 +85,7 @@ func (s *adSessionAdmission)reviewAndReserve(inventory ad.VSSInventory)([]string
 			if err!=nil{return err}
 			current,err:=VerifyADCaptureArtifacts(s.job,s.jobSig,s.approval,s.approvalSig,trust,time.Now().UTC())
 			if err!=nil{return err}
-			if current.JobSHA256!=e.JobSHA256||current.ApprovalSHA256!=e.ApprovalSHA256||profile!=r.ProfileSHA256{
+			if current.JobSHA256!=e.JobSHA256||current.ApprovalSHA256!=e.ApprovalSHA256||profile!=r.ProfileSHA256||trust.JobPin!=packageTrust.JobPin||trust.ApprovalPin!=packageTrust.ApprovalPin{
 				return fmt.Errorf("AD admission authority or profile changed")
 			}
 			root,disk,err:=adLocalDestinationIdentity(e.Job)
@@ -89,7 +95,7 @@ func (s *adSessionAdmission)reviewAndReserve(inventory ad.VSSInventory)([]string
 			r,err=newADReplayRecord(current,time.Now().UTC())
 			if err!=nil{return err}
 			if err:=reserveADReplayRecord(r);err!=nil{return err}
-			s.record=r;s.evidence=current;s.contract=c;s.volumes=volumes;s.reserved=true
+			s.record=r;s.evidence=current;s.contract=c;s.volumes=volumes;s.packageTrust=packageTrust;s.reserved=true
 			return nil
 		})
 	if err!=nil{return nil,err}

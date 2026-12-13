@@ -54,9 +54,12 @@ func captureADSessionPackage(w *adPackageWriter,contract ADCaptureContract,maps 
 	r,err:=newADShadowReader(sources,checkADShadowDirectory,readADDirectoryAtPath)
 	if err!=nil{return out,err}
 	p:=contract.Preview
-	i,err:=inventoryADSnapshot(p.Boundary,p.Exclusions,r)
-	if err!=nil{return out,err}
-	out,err=w.addSnapshotInventory(r,i,maxObjectBytes)
+	err=withADReadToken(func()error{
+		i,e:=inventoryADSnapshot(p.Boundary,p.Exclusions,r)
+		if e!=nil{return e}
+		out,e=w.addSnapshotInventory(r,i,maxObjectBytes)
+		return e
+	})
 	if err!=nil{return out,err}
 	expected:=map[string]string{}
 	for _,x:=range p.Boundary.Candidate.SelectedWriters{

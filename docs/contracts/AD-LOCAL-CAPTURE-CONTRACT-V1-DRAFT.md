@@ -603,3 +603,39 @@ is still required before enabling these hooks.
 Coverage, actual privilege/ACL provisioning, protected key provisioning,
 completion evidence and native capture acceptance remain unestablished.
 The journal does not assert that a snapshot was created or deleted.
+
+## Public trust provisioning and temporary backup-read token
+
+Initialize-GuidonLocalADCaptureTrust.ps1 provisions a fresh independent
+HKLM64 LocalADCapture namespace for the exact gMSA, using pinned public
+job, approval, producer and recovery recipient material and the reviewed
+profile digest. It creates the six protected state parents, refuses an
+existing root and does not reset partial provisioning. Native loading
+checks the exact protected owner/DACL, authority bytes/pins, canonical
+RSA SPKI (3072–4096 bits, e=65537), producer identity and distinct key
+pins. The script is administrator-only and assumes stopped workers and
+no concurrent administrative changes. It performs no private key
+generation/import, privilege assignment or service activation. Only
+public input files are permitted; native validation is still required.
+The transient producer private key matching helper checks identity
+against the protected public key; actual authenticated delivery or
+purpose-specific signing-provider integration remains outstanding.
+Private recipient material belongs outside the protected forest.
+
+The native read boundary uses a dedicated disposable locked OS thread,
+refuses existing impersonation, enables only already-present
+SeBackupPrivilege and SeSecurityPrivilege on a temporary impersonation
+token and refuses ERROR_NOT_ALL_ASSIGNED. The snapshot enumeration and
+BackupRead stream pass share that single thread, with no COM requester
+calls on it. The original requester and ownership mutex stay on their
+original thread. All reads are synchronous and the temporary thread is
+discarded after reversion, including failure. The primary process token
+is not modified. The admission hook probes these rights before reserving
+the operation and validates package trust against the signed profile.
+No rights are granted automatically. SeSecurityPrivilege is sensitive:
+explicit review of assignment, token scope and SACL coverage is required.
+No actual gMSA or volume flush test is implied. No executable is enabled.
+
+References:
+- https://learn.microsoft.com/windows/win32/secauthz/sacl-access-right
+- https://learn.microsoft.com/windows/win32/api/securitybaseapi/nf-securitybaseapi-adjusttokenprivileges
