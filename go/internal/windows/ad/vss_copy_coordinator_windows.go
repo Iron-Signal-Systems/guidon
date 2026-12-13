@@ -41,6 +41,15 @@ type ADCopySessionHooks struct {
 	Persist func([]byte)error
 }
 
+// ADCopyCandidateHooks captures actual bytes for engineering acceptance only.
+// It never marks components successful or dispatches BackupComplete.
+type ADCopyCandidateHooks struct {
+	ReviewAndReserve func(VSSInventory)([]string,error)
+	Journal func([]ADCopySnapshot)error
+	Capture func([]ADCopySnapshot,[]ADCopyDocument)error
+	PersistCandidate func([]byte)error
+}
+
 type ADCopySessionResult struct {
 	Stage string
 	CleanupState string
@@ -56,6 +65,7 @@ type adCopySessionOps struct {
 	documents func()([]ADCopyDocument,error)
 	markSuccessful func()error
 	requesterDocument func()([]byte,error)
+	candidateDocument func()([]byte,error)
 	complete func(func()error)error
 	close func()error
 }
@@ -110,8 +120,14 @@ func matchADCopySnapshotIDs(before,after []ADCopySnapshot)error{
 // integration boundaries, not supplied user commands.
 func RunADCopySession(h ADCopySessionHooks)(ADCopySessionResult,error){
 	if err:=validateADCopyHooks(h);err!=nil{return ADCopySessionResult{},err}
-	r,err:=openADCopyRequester()
+	ops,err:=openADCopySessionOps()
 	if err!=nil{return ADCopySessionResult{Stage:"requester_open_failed",CleanupState:"unverified"},err}
+	return runADCopySession(ops,h)
+}
+
+func openADCopySessionOps()(adCopySessionOps,error){
+	r,err:=openADCopyRequester()
+	if err!=nil{return adCopySessionOps{},err}
 	ops:=adCopySessionOps{
 		inventory:r.inventory,
 		selectComponents:r.addComponents,
@@ -138,15 +154,36 @@ func RunADCopySession(h ADCopySessionHooks)(ADCopySessionResult,error){
 			return out,nil
 		},
 		markSuccessful:r.markComponentsSuccessful,requesterDocument:r.requesterDocument,
+		candidateDocument:func()([]byte,error){
+			if r.stage!="snapshot_mappings_observed"{return nil,fmt.Errorf("candidate snapshot mappings required")}
+			return r.readXML(r.backup,backupSlot(r.backup,vssSaveAsXML))
+		},
 		complete:r.complete,close:r.close,
 	}
-	return runADCopySession(ops,h)
+	return ops,nil
+}
+
+// RunADCopyCandidateSession intentionally leaves VSS success flags unset.
+// Caller must authorize the candidate operation and retain exclusive custody.
+func RunADCopyCandidateSession(h ADCopyCandidateHooks)(ADCopySessionResult,error){
+	if h.ReviewAndReserve==nil||h.Journal==nil||h.Capture==nil||h.PersistCandidate==nil{return ADCopySessionResult{},fmt.Errorf("all AD candidate capture gates required")}
+	ops,err:=openADCopySessionOps()
+	if err!=nil{return ADCopySessionResult{Stage:"requester_open_failed",CleanupState:"unverified"},err}
+	return runADCopyCandidateSession(ops,h)
+}
+
+func runADCopyCandidateSession(o adCopySessionOps,h ADCopyCandidateHooks)(ADCopySessionResult,error){
+	return runADCopySessionMode(o,ADCopySessionHooks{ReviewAndReserve:h.ReviewAndReserve,Journal:h.Journal,Capture:h.Capture},h.PersistCandidate)
 }
 
 // Single-use sequence, also exercised with fake native operations. A
 // failure never advances to the following stage. Cleanup is always tried;
 // success of release is not proof that a pending provider operation ended.
 func runADCopySession(o adCopySessionOps,h ADCopySessionHooks)(out ADCopySessionResult,err error){
+	return runADCopySessionMode(o,h,nil)
+}
+
+func runADCopySessionMode(o adCopySessionOps,h ADCopySessionHooks,persistCandidate func([]byte)error)(out ADCopySessionResult,err error){
 	out=ADCopySessionResult{Stage:"metadata_ready",CleanupState:"not_performed"}
 	defer func(){
 		e:=o.close()
@@ -154,7 +191,11 @@ func runADCopySession(o adCopySessionOps,h ADCopySessionHooks)(out ADCopySession
 		out.CleanupState="requester_released_cleanup_durability_unverified"
 		if e!=nil{out.CleanupState="cleanup_failed_or_unknown"}
 	}()
-	if err:=validateADCopyHooks(h);err!=nil{return out,err}
+	if persistCandidate==nil{
+		if err:=validateADCopyHooks(h);err!=nil{return out,err}
+	}else if h.ReviewAndReserve==nil||h.Journal==nil||h.Capture==nil||o.candidateDocument==nil{
+		return out,fmt.Errorf("incomplete AD candidate execution gates")
+	}
 	volumes,err:=h.ReviewAndReserve(o.inventory)
 	if err!=nil{return out,err}
 	volumes=append([]string(nil),volumes...)
@@ -181,6 +222,14 @@ func runADCopySession(o adCopySessionOps,h ADCopySessionHooks)(out ADCopySession
 	defer func(){for _,d:=range docs{clear(d.UTF16LE)}}()
 	if err:=h.Capture(mapped,docs);err!=nil{return out,err}
 	out.Stage="capture_returned"
+	if persistCandidate!=nil{
+		b,err:=o.candidateDocument()
+		if err!=nil{return out,err}
+		defer clear(b)
+		if err:=persistCandidate(b);err!=nil{return out,err}
+		out.Stage="candidate_package_persisted_backup_complete_not_dispatched"
+		return out,nil
+	}
 	if err:=h.ConfirmCoverage();err!=nil{return out,err}
 	out.Stage="coverage_gate_returned"
 	if err:=o.markSuccessful();err!=nil{return out,err}

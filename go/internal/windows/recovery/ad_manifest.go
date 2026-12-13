@@ -86,7 +86,7 @@ func (m adRecoveryManifest) validate() error {
 			if (e.Kind=="reparse")!=reparse||(!reparse&&(e.Kind=="directory")!=directory){
 				return fmt.Errorf("AD manifest object kind mismatch")
 			}
-		case "requester_xml","writer_xml","directory_services","snapshot_inventory":
+		case "requester_xml","candidate_requester_xml","writer_xml","directory_services","snapshot_inventory","capture_coverage":
 			// Fixed logical names, never a caller-selected filesystem path.
 			if e.Kind=="writer_xml"{
 				if !strings.HasPrefix(e.Source,"writer/")||!nonzeroUUID(strings.TrimPrefix(e.Source,"writer/"),false){return fmt.Errorf("invalid writer metadata name")}

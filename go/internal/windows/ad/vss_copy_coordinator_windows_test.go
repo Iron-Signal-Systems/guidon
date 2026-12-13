@@ -52,3 +52,31 @@ func TestADCopyCoordinatorSequence(t *testing.T){
 		})
 	}
 }
+
+func TestADCopyCandidateNeverCompletes(t *testing.T){
+	v:=`\\?\Volume{11111111-1111-4111-8111-111111111111}\`
+	id:=ADCopySnapshot{VolumeGUID:v,SetID:"22222222-2222-4222-8222-222222222222",SnapshotID:"33333333-3333-4333-8333-333333333333"}
+	m:=id;m.Device=`\\?\GLOBALROOT\Device\HarddiskVolumeShadowCopy7`
+	noop:=func()error{return nil}
+	closed:=false
+	o:=adCopySessionOps{
+		selectComponents:noop,define:func([]string)([]ADCopySnapshot,error){return []ADCopySnapshot{id},nil},
+		prepare:noop,snapshot:noop,mappings:func()([]ADCopySnapshot,error){return []ADCopySnapshot{m},nil},
+		documents:func()([]ADCopyDocument,error){return nil,nil},
+		markSuccessful:func()error{t.Fatal("candidate marked successful");return nil},
+		complete:func(func()error)error{t.Fatal("candidate sent BackupComplete");return nil},
+		candidateDocument:func()([]byte,error){return []byte("candidate"),nil},
+		close:func()error{closed=true;return nil},
+	}
+	h:=ADCopyCandidateHooks{
+		ReviewAndReserve:func(VSSInventory)([]string,error){return []string{v},nil},
+		Journal:func([]ADCopySnapshot)error{return nil},
+		Capture:func([]ADCopySnapshot,[]ADCopyDocument)error{return nil},
+		PersistCandidate:func(b []byte)error{if string(b)!="candidate"{t.Fatal("wrong XML")};return nil},
+	}
+	out,err:=runADCopyCandidateSession(o,h)
+	if err!=nil||!closed||out.Stage!="candidate_package_persisted_backup_complete_not_dispatched"{t.Fatalf("candidate %+v %v",out,err)}
+	closed=false
+	h.PersistCandidate=func([]byte)error{return errors.New("injected failure")}
+	if out,err:=runADCopyCandidateSession(o,h);err==nil||!closed||out.Stage=="candidate_package_persisted_backup_complete_not_dispatched"{t.Fatal("candidate persistence failure hidden")}
+}

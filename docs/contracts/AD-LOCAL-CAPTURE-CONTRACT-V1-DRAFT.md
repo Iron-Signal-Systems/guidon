@@ -684,3 +684,31 @@ is implemented. Reparse data-stream coverage remains a separate review.
 This is stream-set/length evidence, not independent hashing of source
 contents or full directory-service coverage. The native ordinary-file
 fixture now checks both unnamed and alternate data streams.
+
+## Actual-byte engineering capture candidate
+
+The successful backup path remains gated on complete coverage and
+persistence. A distinct internal candidate coordinator now reuses its
+native same-session sequence, captures the actual mapped shadow data
+and selected writer documents, saves a pre-success requester document
+under the distinct encrypted candidate_requester_xml logical name,
+and persists an explicitly coverage-unverified package. It never
+sets component success or calls BackupComplete. The native close
+path aborts the unfinished backup and attempts owned snapshot cleanup.
+
+The candidate runner connects the existing reservation, pre-prepare
+journal, pinned producer, encrypted native capture and readback
+publication. It requires the exact signed AD copy operation and a
+reviewed candidate-only profile/custody boundary. It captures only a
+subset of the authorized copy operation, never authorizes restoration.
+The encrypted capture_coverage report counts actual declaration
+ownership and requires the configured nonempty NTDS database,
+nonempty core Registry writer hive files, and DFSR declared file data.
+DNS completeness, DFSR private-state treatment and authoritative
+recovery semantics, and cross-installation registry/AD restoration
+remain explicitly unresolved. A successful candidate is not a
+successful backup. The requester XML deliberately lacks success flags.
+No executable calls the runner; authenticated transient producer-key
+delivery and destination ACL/custody checks must be integrated before
+a native DC test. Simulated native tests require that candidate mode
+never dispatches completion even on a successful publication.
