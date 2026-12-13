@@ -265,3 +265,28 @@ References:
 - https://learn.microsoft.com/windows/win32/vss/determining-writer-status
 - https://learn.microsoft.com/windows/win32/api/vss/ns-vss-vss_snapshot_prop
 - https://learn.microsoft.com/windows/win32/api/vsbackup/nf-vsbackup-ivssbackupcomponents-getsnapshotproperties
+
+## Shadow-only inventory
+
+The native wildcard scanner is shared between live preview and snapshot
+inventory. The new internal shadow reader requires a complete supplied
+mapping set, one unique original volume and snapshot/device identity per
+member, and one set ID. The mapping records must be supplied by the future
+same-session native VSS integration; their shape alone does not establish
+authenticity. The reader translates original GUID paths into validated
+local shadow-device paths, refuses unmapped volumes, ambiguous segments,
+streams, relative paths and arbitrary device paths, and checks each
+directory ancestor with a no-follow metadata handle before enumerating.
+Directory checks are cached only within the immutable snapshot reader.
+
+The scanner retains original paths and declaration ownership, empty
+directories, native wildcard matching, exclusion review and reparse
+boundaries. It re-enumerates the snapshot and never falls back to live
+file matches, live environment expansion or live path resolution.
+All exclusion declarations must have corresponding supplied observations.
+Unknown exclusions, alternate sources and reparse boundaries remain review
+items; the inventory does not assert completeness or capture bytes.
+The current reader and inventory are not reachable from the CLI or
+service. Same-session integration, authoritative exclusion resolution,
+snapshot metadata and BackupRead stream capture, package encryption,
+cleanup journaling and native snapshot acceptance are still required.

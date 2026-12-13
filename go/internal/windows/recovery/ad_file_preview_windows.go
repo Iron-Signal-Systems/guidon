@@ -295,6 +295,13 @@ func buildADFilePreview(boundary ADRecoveryBoundaryObservation, expand func(stri
 	for _,w := range candidate.SnapshotExclusionWriters {
 		if err:=addExclusions(w.WriterID,w.InstanceID,"snapshot_exclude",w.FileSets);err!=nil{return out,err}
 	}
+	scanADDeclaredSets(&out,roots,scan)
+	return out,nil
+}
+
+func scanADDeclaredSets(out *ADFilePreview,roots map[string]ADWriterPathObservation,scan *adPreviewScan){
+	candidate:=out.Boundary.Candidate
+	boundary:=out.Boundary
 	for i,d := range candidate.DeclaredSets {
 		root,ok:=roots[d.Set.Path]
 		if !ok || root.State!="root_volume_observed" {
@@ -306,13 +313,13 @@ func buildADFilePreview(boundary ADRecoveryBoundaryObservation, expand func(stri
 			continue
 		}
 		before:=len(out.Matches)
-		if err:=scan.walk(root.ResolvedPath,d.Set.Filespec,d.Set.Recursive,0,i,&out);err!=nil {
+		if err:=scan.walk(root.ResolvedPath,d.Set.Filespec,d.Set.Recursive,0,i,out);err!=nil {
 			out.Issues=append(out.Issues,ADPreviewIssue{Path:d.Set.Path,Reason:err.Error()})
 		} else if len(out.Matches)==before {
 			out.Issues=append(out.Issues,ADPreviewIssue{Path:d.Set.Path,Reason:"no_ordinary_file_match_observed"})
 		}
 	}
-	if err:=evaluateADPreviewExclusions(&out,scan);err!=nil {
+	if err:=evaluateADPreviewExclusions(out,scan);err!=nil {
 		out.Issues=append(out.Issues,ADPreviewIssue{Reason:err.Error()})
 	}
 	out.Queries,out.EntriesObserved=scan.queries,scan.entries
@@ -322,7 +329,6 @@ func buildADFilePreview(boundary ADRecoveryBoundaryObservation, expand func(stri
 	for _,m:=range out.Matches {
 		if m.ExclusionState!="no_observed_exclusion_match" {out.State="live_file_preview_review_required";break}
 	}
-	return out,nil
 }
 
 // readADPreviewDirectory uses Windows' own wildcard enumeration rather than
@@ -334,6 +340,13 @@ func buildADFilePreview(boundary ADRecoveryBoundaryObservation, expand func(stri
 func readADPreviewDirectory(dir,spec string,limit int) (out []adPreviewEntry,err error) {
 	if err:=validateADFileSpec(spec);err!=nil{return nil,err}
 	if _,err:=guidRoot(dir);err!=nil{return nil,err}
+	return readADDirectoryAtPath(dir,spec,limit)
+}
+
+// Internal native enumeration primitive. Only the live GUID reader or
+// validated snapshot reader may supply its path.
+func readADDirectoryAtPath(dir,spec string,limit int)(out []adPreviewEntry,err error){
+	if err:=validateADFileSpec(spec);err!=nil{return nil,err}
 	p,err:=syscall.UTF16PtrFromString(dir)
 	if err!=nil{return nil,err}
 	h,err:=syscall.CreateFile(p,0x80,syscall.FILE_SHARE_READ|syscall.FILE_SHARE_WRITE,nil,syscall.OPEN_EXISTING,syscall.FILE_FLAG_BACKUP_SEMANTICS|0x00200000,0)
