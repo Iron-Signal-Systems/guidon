@@ -44,6 +44,13 @@ type ADPreviewMatch struct {
 	ExclusionIndices []int `json:"exclusion_indices,omitempty"`
 }
 
+// ADPreviewDirectory retains each visited ordinary directory, including empty
+// directories. A visited directory is not necessarily a required restore entry.
+type ADPreviewDirectory struct {
+	DeclarationIndex int `json:"declaration_index"`
+	Path string `json:"path"`
+}
+
 // ADPreviewExclusion preserves writer-wide and snapshot-level declarations
 // separately. Neither kind is an instruction to delete anything.
 type ADPreviewExclusion struct {
@@ -68,6 +75,7 @@ type ADFilePreview struct {
 	ObservedUTC time.Time `json:"observed_utc"`
 	Boundary ADRecoveryBoundaryObservation `json:"boundary"`
 	Matches []ADPreviewMatch `json:"matches"`
+	Directories []ADPreviewDirectory `json:"directories"`
 	Exclusions []ADPreviewExclusion `json:"exclusions"`
 	Issues []ADPreviewIssue `json:"issues"`
 	Junctions []ADJunctionObservation `json:"junction_observations,omitempty"`
@@ -153,6 +161,8 @@ func (s *adPreviewScan) walk(dir string, spec string, recursive bool, depth int,
 	if time.Now().After(s.deadline) { return fmt.Errorf("AD preview time budget exhausted") }
 	matched, err := s.query(dir, spec)
 	if err != nil { return err }
+	if len(out.Directories)>=adPreviewMaxMatches { return fmt.Errorf("AD preview directory limit exceeded") }
+	out.Directories=append(out.Directories,ADPreviewDirectory{DeclarationIndex:index,Path:dir})
 	for _, e := range matched {
 		path := adJoinNative(dir,e.Name)
 		if e.reparse() {
@@ -259,7 +269,7 @@ func InspectADFilePreview() (ADFilePreview,error) {
 }
 
 func buildADFilePreview(boundary ADRecoveryBoundaryObservation, expand func(string)(string,error), resolve func(string)(string,string,error), read func(string,string,int)([]adPreviewEntry,error)) (ADFilePreview,error) {
-	out := ADFilePreview{Boundary:boundary, Matches:make([]ADPreviewMatch,0), Exclusions:make([]ADPreviewExclusion,0), Issues:make([]ADPreviewIssue,0),
+	out := ADFilePreview{Boundary:boundary, Matches:make([]ADPreviewMatch,0), Directories:make([]ADPreviewDirectory,0), Exclusions:make([]ADPreviewExclusion,0), Issues:make([]ADPreviewIssue,0),
 		State:"live_file_preview_observed",CoverageState:"not_established",CaptureState:"not_performed"}
 	scan := newADPreviewScan(read)
 	candidate := boundary.Candidate

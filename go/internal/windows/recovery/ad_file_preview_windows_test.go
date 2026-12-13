@@ -39,7 +39,7 @@ func TestADPreviewNativeMatchesAndExclusions(t *testing.T) {
 		case path==root && spec=="*.dit":
 			return []adPreviewEntry{{Name:"keep.dit",Attributes:ordinary},{Name:"skip.dit",Attributes:ordinary}},nil
 		case path==root && spec=="*":
-			return []adPreviewEntry{{Name:"sub",Attributes:dir},{Name:"junction",Attributes:link,ReparseTag:0xa0000003}},nil
+			return []adPreviewEntry{{Name:"sub",Attributes:dir},{Name:"empty",Attributes:dir},{Name:"junction",Attributes:link,ReparseTag:0xa0000003}},nil
 		case path==sub && spec=="*.dit":
 			return []adPreviewEntry{{Name:"global.dit",Attributes:ordinary}},nil
 		case path==root && spec=="skip.dit":
@@ -50,7 +50,7 @@ func TestADPreviewNativeMatchesAndExclusions(t *testing.T) {
 		}
 	}
 	out,err:=buildADFilePreview(b,func(s string)(string,error){return s,nil},func(s string)(string,string,error){t.Fatal("known root was resolved again");return "","",nil},read)
-	if err!=nil || len(out.Matches)!=3 || len(out.Issues)!=1 || len(out.Exclusions)!=2 || out.State!="live_file_preview_review_required" {
+	if err!=nil || len(out.Matches)!=3 || len(out.Directories)!=3 || len(out.Issues)!=1 || len(out.Exclusions)!=2 || out.State!="live_file_preview_review_required" {
 		t.Fatalf("preview: %+v %v",out,err)
 	}
 	if out.Matches[0].ExclusionState!="no_observed_exclusion_match" || len(out.Matches[1].ExclusionIndices)!=1 ||

@@ -15,7 +15,7 @@ import (
 )
 
 func main() {
-	const usage = "usage: guidon-ad discover|topology|metadata|vss-writers|vss-components|vss-scope|vss-ad-selection|vss-ad-plan|vss-ad-boundaries|vss-ad-files|ad-services|ad-capture-contract"
+	const usage = "usage: guidon-ad discover|topology|metadata|vss-writers|vss-components|vss-scope|vss-ad-selection|vss-ad-plan|vss-ad-boundaries|vss-ad-files|ad-services|ad-capture-contract|ad-metadata-preview"
 	if len(os.Args)>1 && os.Args[1]=="ad-capture-contract" {
 		f:=flag.NewFlagSet("ad-capture-contract",flag.ContinueOnError)
 		target:=f.String("target","","optional fresh local destination drive")
@@ -63,6 +63,8 @@ func main() {
 		result, err = recovery.InspectADFilePreview()
 	case "ad-services":
 		result, err = recovery.InspectADDirectoryServices()
+	case "ad-metadata-preview":
+		result, err = recovery.InspectADMetadataPreview()
 	default:
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)

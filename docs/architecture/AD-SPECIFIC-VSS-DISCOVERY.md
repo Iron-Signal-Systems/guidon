@@ -303,3 +303,29 @@ read, and no links are changed. Native ancestor races remain possible.
 Authoritative reparse metadata, ACLs, directory entries, target identity,
 restore policy and DFSR writer semantics still require validation on the
 coordinated recovery path. No backup is authorized.
+
+## Directory and NTFS metadata preview
+
+The existing file preview retains visited ordinary directory paths per
+writer declaration, even when no ordinary file matches in an individual
+directory. It does not authorize restoration of every visited directory.
+`guidon-ad.exe ad-metadata-preview` adds a separately requested bounded
+per-object metadata pass over unique exact paths (ordinary directories,
+files and observed reparse objects). It records native attributes, volume
+serial/file index, link count, original FILETIME values, size, a digest of
+the owner/group/DACL security descriptor projection, and stream names and
+sizes. Reparse leaf handles do not follow the target; reparse stream
+enumeration is intentionally withheld. File contents and stream contents
+are not read. No additional privilege is enabled. Inaccessible protected
+objects remain review items. Directory traversal and object metadata are
+non-atomic live evidence, not an authorization boundary.
+
+These observations do not preserve the actual descriptors or streams.
+Authoritative snapshot capture must preserve raw security descriptors
+including SACL where authorized, all relevant streams, EA and reparse
+payloads, directory entries and hard-link relationships, and validate their
+restore semantics. Do not deduplicate by file index alone across volumes,
+do not infer completeness from a digest, and do not transplant security
+state onto a clean OS without validated recovery compatibility.
+Synthetic Windows tests exercise a temporary ordinary file, named stream,
+and empty directory. No backup or restore is enabled.
