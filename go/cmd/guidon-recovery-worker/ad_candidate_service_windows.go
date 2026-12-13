@@ -25,6 +25,9 @@ const adCandidateServiceName="GuidonADCaptureCandidate"
 const adCandidatePipe=`\\.\pipe\IronSignalSystems.Guidon.ADCaptureCandidate.v1`
 var adCandidateSID string
 var adCandidateMax,adCandidateObjectMax uint64
+var adScopeOnly bool
+var adScopeTarget string
+var adScopeMinimum uint64
 var adCandidateMainCallback=syscall.NewCallback(adCandidateMain)
 var adPipeAPI=syscall.NewLazyDLL("kernel32.dll")
 
@@ -33,8 +36,15 @@ func runADCandidateService(args []string)error{
 	sid:=f.String("expected-sid","","exact gMSA SID")
 	max:=f.Uint64("max-gib",0,"explicit data byte budget in GiB")
 	object:=f.Uint64("max-object-gib",0,"explicit per-object budget in GiB")
+	scopeOnly:=f.Bool("inspect-scope-only",false,"metadata-only inspection, no capture or admission")
+	scopeTarget:=f.String("scope-target","","explicit scope observation destination drive")
+	scopeMinimum:=f.Uint64("scope-minimum-gib",0,"explicit scope observation minimum GiB")
 	if err:=f.Parse(args);err!=nil{return err}
 	if f.NArg()!=0||*sid==""||*max==0||*max>1024||*object==0||*object>*max{return fmt.Errorf("explicit AD candidate service identity and budgets required")}
+	if *scopeOnly {
+		if *scopeTarget==""||*scopeMinimum==0||*scopeMinimum>1<<34-1{return fmt.Errorf("explicit scope destination and minimum required")}
+	}else if *scopeTarget!=""||*scopeMinimum!=0{return fmt.Errorf("scope arguments require metadata-only mode")}
+	adScopeOnly,adScopeTarget,adScopeMinimum=*scopeOnly,*scopeTarget,*scopeMinimum<<30
 	s,err:=syscall.StringToSid(*sid)
 	if err!=nil{return err}
 	canonical,err:=s.String()
@@ -55,7 +65,8 @@ func adCandidateMain(argc,argv uintptr)uintptr{
 	if status==0{return 0}
 	if err:=setProbeStatus(status,2,0);err!=nil{return 0}
 	if err:=setProbeStatus(status,4,0);err!=nil{_=setProbeStatus(status,1,2);return 0}
-	err:=executeADCandidate()
+	var err error
+	if adScopeOnly{err=executeADScopeOnly()}else{err=executeADCandidate()}
 	code:=uint32(0)
 	if err!=nil{
 		code=1
@@ -138,6 +149,14 @@ func adCandidateStageError(stage string,err error)error{
 	message:="AD_CANDIDATE_STAGE_FAILED stage="+stage
 	if errors.As(err,&native){message+=fmt.Sprintf(" win32=%d",uint32(native))}
 	return errors.Join(err,adCandidateEvent(1,message))
+}
+
+func executeADScopeOnly()error{
+	out,err:=recovery.InspectADWorkerFullScope(adCandidateSID,adScopeTarget,adScopeMinimum)
+	if err!=nil{return adCandidateStageError("scope_only",err)}
+	b,err:=json.Marshal(out)
+	if err!=nil{return adCandidateStageError("scope_only_encode",err)}
+	return adCandidateEvent(4,string(b))
 }
 
 func executeADCandidate()error{
