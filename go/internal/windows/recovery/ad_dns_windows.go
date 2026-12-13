@@ -87,6 +87,7 @@ func inspectADDNS() (ADDNSObservation,error) {
 	defer cancel()
 	cmd:=exec.CommandContext(ctx,filepath.Join(dir,"WindowsPowerShell","v1.0","powershell.exe"),"-NoLogo","-NoProfile","-NonInteractive","-Command",adDNSQuery)
 	cmd.Dir=dir
+	cmd.WaitDelay=5*time.Second
 	var stdout,stderr boundedOutput
 	cmd.Stdout=&stdout
 	cmd.Stderr=&stderr

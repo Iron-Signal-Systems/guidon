@@ -6,6 +6,7 @@ package main
 
 import (
 	"encoding/json"
+	"flag"
 	"fmt"
 	"os"
 
@@ -14,7 +15,21 @@ import (
 )
 
 func main() {
-	const usage = "usage: guidon-ad discover|topology|metadata|vss-writers|vss-components|vss-scope|vss-ad-selection|vss-ad-plan|vss-ad-boundaries|vss-ad-files|ad-services"
+	const usage = "usage: guidon-ad discover|topology|metadata|vss-writers|vss-components|vss-scope|vss-ad-selection|vss-ad-plan|vss-ad-boundaries|vss-ad-files|ad-services|ad-capture-contract"
+	if len(os.Args)>1 && os.Args[1]=="ad-capture-contract" {
+		f:=flag.NewFlagSet("ad-capture-contract",flag.ContinueOnError)
+		target:=f.String("target","","optional fresh local destination drive")
+		minimum:=f.Uint64("minimum-free-gib",0,"minimum available GiB")
+		if err:=f.Parse(os.Args[2:]);err!=nil || f.NArg()!=0 || (*target=="")!=(*minimum==0) || *minimum>1<<34-1 {
+			fmt.Fprintln(os.Stderr,"optional target requires explicit valid minimum capacity")
+			os.Exit(2)
+		}
+		out,err:=recovery.InspectADCaptureContract(*target,*minimum<<30)
+		if err!=nil{fmt.Fprintln(os.Stderr,err);os.Exit(1)}
+		enc:=json.NewEncoder(os.Stdout);enc.SetIndent("","  ")
+		if err:=enc.Encode(out);err!=nil{fmt.Fprintln(os.Stderr,err);os.Exit(1)}
+		return
+	}
 	if len(os.Args) != 2 {
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)

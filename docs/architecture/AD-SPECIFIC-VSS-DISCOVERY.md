@@ -241,3 +241,7 @@ References:
 - https://learn.microsoft.com/powershell/module/dnsserver/get-dnsserverzone
 - https://learn.microsoft.com/powershell/module/dnsserver/get-dnsserverforwarder
 - https://learn.microsoft.com/powershell/module/dnsserver/get-dnsserverrecursion
+
+## Consolidated capture contract
+
+See [Dedicated local AD capture contract v1](../contracts/AD-LOCAL-CAPTURE-CONTRACT-V1-DRAFT.md). The command `ad-capture-contract` consolidates the existing preview and service evidence and is always execution-blocked. Optional storage checks do not authorize a capture.

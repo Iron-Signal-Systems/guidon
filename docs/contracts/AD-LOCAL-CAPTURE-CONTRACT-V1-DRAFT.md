@@ -1,0 +1,61 @@
+# Dedicated local AD capture contract v1 — engineering draft
+
+## Purpose and limits
+
+Phase 4 protects Active Directory and its directory services, not a full
+Windows installation. The local profile is independent of the future
+Repository/Journal backend. The December 11 Windows restore booted and its
+core services started; full directory recovery acceptance was not established.
+It remains parked. This contract does not claim Microsoft support for direct
+NTDS restoration into a clean installation or a different OS version.
+
+The new read-only command is `guidon-ad.exe ad-capture-contract`.
+It consolidates the selected writer/file preview and native service inventory
+once each, binds them to the same observed local DC identity and OS build,
+and reports explicit gates. These observations are non-atomic.
+The optional `-target X: -minimum-free-gib 64` performs preliminary checks
+only on an explicitly supplied dedicated fresh fixed NTFS GPT destination.
+The operator chooses the drive and capacity. Without flags no destination
+is inspected. Existing backup disks must not be repurposed. No writes,
+reservation, VSS preparation, credential export or recovery are performed.
+
+## Capture operation boundary
+
+A future protected operation must bind a reviewed immutable AD-specific
+profile and stable canonical scope, exact source and destination identities,
+worker SID, UUIDv7 operation, expiry, nonce, authority pin and independently
+verified signature. The existing Windows full-system capture policy cannot
+authorize an AD-specific capture. Discovery evidence digests are not that
+stable scope or a signature. Freshness and live scope must be revalidated
+before a protected operation, with permanent operation/destination claims
+and reconciliation. No generic shell, command line or registry export
+interface is exposed.
+
+The recovery worker must retain the existing authorized gMSA boundary.
+A protected VSS operation must use reviewed backup semantics and coordinated
+writer status, capture from the shadow copy, preserve all required
+metadata and documented restore material, and never imply consistency from
+a live preview. Unsupported source, exclusion, alternate source, reparse or
+restore cases must fail closed. Required DNS, security and registry state
+must be defined and protected, not inferred from directory counts or SCM
+status. AD CS, DHCP and NPS remain separate role-aware profiles.
+
+The recovery set must be encrypted with independently recoverable keys,
+integrity verified and durably published; confidential directory material
+must not appear in logs or diagnostics. Independent Recovery Authority
+and isolated supported first-DC recovery remain necessary, with original
+domain identity, SYSVOL, DNS, LDAP, Kerberos, GC and FSMO acceptance.
+
+## Acceptance
+
+The current executable emits `capture_execution_blocked` unconditionally,
+even if all observational checks are clean. Unit tests cover identity
+mismatch, explicit incomplete states and deduplicated source identities.
+The optional storage probe rejects observed source-disk overlap, inadequate
+capacity, existing backup content and invalid destination disk layout.
+It is not complete boot/system/source safety or exclusive ownership proof.
+
+Before further native execution work, run one consolidated read-only
+acceptance on the live lab DC. Evaluate blockers rather than require a
+clean candidate. Do not deploy a protected worker or initiate another
+backup until the actual runtime observations have been reviewed.
