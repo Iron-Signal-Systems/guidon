@@ -130,3 +130,25 @@ References:
 - https://learn.microsoft.com/windows/win32/vss/in-box-vss-writers
 - https://learn.microsoft.com/windows/win32/vss/working-with-selectability-for-backup
 - https://learn.microsoft.com/windows/win32/api/vsbackup/nf-vsbackup-ivssbackupcomponents-addcomponent
+
+## Selected AD scope evidence
+
+`guidon-ad.exe vss-ad-plan` correlates the selected writer declarations with
+independent native AD recovery metadata. It verifies local host/domain/forest
+identity and OS build agreement, resolves only selected writer source roots,
+retains all selected writer metadata (including exclusions and alternate
+mappings), and compares the configured NTDS database/log/working paths and
+DFSR SYSVOL and share roots with same-writer root declarations. Comparison
+uses native volume GUIDs and exact segment boundaries; no wildcard or
+exclusion matching is claimed. Missing roots and unrelated configured paths
+are explicit blockers. The independent observations are not atomic.
+
+The SHA-256 evidence digest binds the exact versioned projection, including
+writer instances and native ordering, excluding timestamps and diagnostic
+text. It is deterministic for the same projection, not a stable authorization
+digest across writer restarts or metadata reorderings. No execution consumes
+it. It cannot authorize capture. DNS directory partition observations are
+not DNS server configuration coverage. Extended VSS snapshot exclusions,
+recursive mount coverage, exact files, security/registry and DNS service
+requirements, writer health, destination safety, encryption and independent
+authority remain outstanding. No capture or restoration occurs.

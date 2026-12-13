@@ -14,7 +14,7 @@ import (
 )
 
 func main() {
-	const usage = "usage: guidon-ad discover|topology|metadata|vss-writers|vss-components|vss-scope|vss-ad-selection"
+	const usage = "usage: guidon-ad discover|topology|metadata|vss-writers|vss-components|vss-scope|vss-ad-selection|vss-ad-plan"
 	if len(os.Args) != 2 {
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
@@ -40,6 +40,8 @@ func main() {
 		if err == nil {
 			result, err = ad.SelectADWriterCandidates(inventory)
 		}
+	case "vss-ad-plan":
+		result, err = recovery.InspectADRecoveryScopeCandidate()
 	default:
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)

@@ -104,26 +104,10 @@ func inspectADWriterScope(inventory ad.VSSInventory, expand func(string) (string
 		out.PathState = "no_declared_source_roots"
 	}
 	for _, path := range keys {
-		p := ADWriterPathObservation{DeclaredPath: path, State: "root_unresolved"}
-		p.ExpandedPath, err = expand(path)
-		if err == nil {
-			p.ResolvedPath, p.VolumeGUID, err = resolve(p.ExpandedPath)
-		}
-		if err == nil {
-			g, e := guidRoot(p.ResolvedPath)
-			v, ve := guidRoot(p.VolumeGUID)
-			if e != nil || ve != nil || len(p.VolumeGUID) != 49 || !strings.EqualFold(g, v) {
-				err = fmt.Errorf("inconsistent native root volume identity")
-			} else {
-				p.VolumeGUID = v
-				p.State = "root_volume_observed"
-				volumes[v] = true
-			}
-		}
-		if err != nil {
-			p.Diagnostic = err.Error()
-			p.ResolvedPath = ""
-			p.VolumeGUID = ""
+		p := observeADWriterRoot(path, expand, resolve)
+		if p.State == "root_volume_observed" {
+			volumes[p.VolumeGUID] = true
+		} else {
 			out.PathState = "one_or_more_roots_unresolved"
 		}
 		out.Paths = append(out.Paths, p)
@@ -136,4 +120,31 @@ func inspectADWriterScope(inventory ad.VSSInventory, expand func(string) (string
 	out.CoverageState = "not_established"
 	out.CaptureState = "not_performed"
 	return out, nil
+}
+
+// observeADWriterRoot resolves a declaration, preserving failures without
+// claiming coverage of any descendant or matching file.
+func observeADWriterRoot(path string, expand func(string) (string, error), resolve func(string) (string, string, error)) ADWriterPathObservation {
+	p := ADWriterPathObservation{DeclaredPath: path, State: "root_unresolved"}
+	var err error
+	p.ExpandedPath, err = expand(path)
+	if err == nil {
+		p.ResolvedPath, p.VolumeGUID, err = resolve(p.ExpandedPath)
+	}
+	if err == nil {
+		g, e := guidRoot(p.ResolvedPath)
+		v, ve := guidRoot(p.VolumeGUID)
+		if e != nil || ve != nil || len(p.VolumeGUID) != 49 || !strings.EqualFold(g, v) {
+			err = fmt.Errorf("inconsistent native root volume identity")
+		} else {
+			p.VolumeGUID = v
+			p.State = "root_volume_observed"
+		}
+	}
+	if err != nil {
+		p.Diagnostic = err.Error()
+		p.ResolvedPath = ""
+		p.VolumeGUID = ""
+	}
+	return p
 }
