@@ -347,3 +347,37 @@ not approved or deployed. No FIPS/CJIS validated-module claim is made.
 The crypto module and regulated profile must be separately established.
 The prior shadow-path refactor compile error (nil returned for string)
 is corrected in the same change.
+
+## Confidential manifest and signed public receipt (draft)
+
+The local AD package has a single encrypted data stream and a separate
+encrypted canonical JSON manifest. Each entry accounts for a consecutive
+nonempty byte range with its own SHA-256, original canonical source
+identity and type. Filesystem entries retain native IDs, attributes,
+timestamps, link counts and sorted declaration indices. Logical metadata
+entries are limited to requester XML, per-writer XML and directory
+services; the schema does not claim these artifacts have been collected.
+The manifest accounts for the full plaintext data length and digest,
+and binds job, approval, reviewed profile, scope, operation and snapshot
+set identities. Canonical decoding rejects duplicate or unknown fields.
+Draft bounds are 100,000 entries, 64 MiB manifest and the existing 1 TiB
+data-stream limit. Coverage and restore compatibility remain separate.
+
+A minimal public receipt signs the exact ciphertext digests and sizes
+of both envelopes, operation binding, recipient pin, encryption profile,
+creation time and candidate state. It includes no original file paths
+or complete plaintext job. The detached Ed25519 signature uses distinct
+purpose GUIDON:LOCAL-AD-PACKAGE-RECEIPT:V1 and supplied producer pin.
+The independent verifier requires an externally retained expected receipt
+digest. Separate data and manifest envelope binding domains reject
+role substitution. The supplied operation binding must eventually be
+derived from an approved canonical operation identity. Producer key
+provisioning and enforced separation from job and approval keys remain
+future integration requirements.
+
+These are format and signature primitives, not a complete package
+reader/writer. Independent ciphertext hashing, per-entry plaintext
+verification, inventory-to-manifest coverage, durable no-clobber
+publication, native snapshot integration, and actual off-host key
+custody are outstanding. No private keys are provisioned or persisted.
+No changes to DC16 or legacy storage.
