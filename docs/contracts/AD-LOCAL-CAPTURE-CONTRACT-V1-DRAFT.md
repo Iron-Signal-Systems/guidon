@@ -773,3 +773,14 @@ disks. The native service/pipe, provider access, destination ACL and
 VSS copy semantics remain acceptance gates. A full executable runbook
 must use the actual observed destination identifiers; no placeholder
 identifier may be signed or used to modify storage.
+
+### Native destination preparation observation
+
+DC16 destination preparation on 2026-12-13 observed a fresh GPT/NTFS
+disk and an Administrators-owned protected DACL with the exact three
+required ACEs. Windows set the DACL auto-inherited control flag (AI).
+The verifier now accepts this flag on a still-protected DACL while
+requiring exact owner and ACEs; it does not accept inherited ACEs,
+unprotected ACLs or changed access masks. No on-disk ACL modification
+is required by this correction. The discovery result is not yet a
+native worker custody verification or a completed capture.

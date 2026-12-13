@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"strings"
 	"syscall"
 	"unsafe"
 )
@@ -53,8 +54,23 @@ func verifyADDestinationCustody(root,sid string)(err error){
 	if err!=nil{return err}
 	b,err:=descriptorString(want)
 	if err!=nil{return err}
-	// Exact equality is intentional for the initial dedicated-volume
-	// profile. An alternate native ordering requires review, not repair.
-	if a!=b{return fmt.Errorf("recovery root owner/DACL differs from dedicated custody profile")}
+	// Windows may mark an explicitly protected DACL as auto-inherited.
+	// Compare the exact remaining descriptor, including all ACEs.
+	if !sameADDestinationACL(a,b){return fmt.Errorf("recovery root owner/DACL differs from dedicated custody profile")}
 	return nil
+}
+
+// AI is a DACL control flag, not an inherited ACE or a grant of
+// access. Accept the flag Windows adds to a protected root after
+// Set-Acl. Refuse an unprotected DACL, additional flags, changed
+// owner, changed ACE flags, ordering, trustees or rights.
+// Both inputs are native owner/DACL-only SDDL projections.
+func sameADDestinationACL(actual,expected string)bool{
+	normalize:=func(s string)string{
+		if strings.HasPrefix(s,"O:BAD:PAI("){
+			return "O:BAD:P("+strings.TrimPrefix(s,"O:BAD:PAI(")
+		}
+		return s
+	}
+	return strings.HasPrefix(expected,"O:BAD:P(")&&normalize(actual)==expected
 }
