@@ -173,3 +173,30 @@ required. This is read-only conflict detection, not mutual exclusion;
 there is a check-to-use race until shared serialization is implemented.
 No worker CLI or service entrypoint invokes the routine. The legacy
 capture path is unchanged.
+
+## Cooperative host capture serialization
+
+A single fixed Global Windows named mutex is now acquired by the updated
+legacy lab capture entry point before policy observation and held through
+reservation, native process completion and catalog recording. The AD
+read-only admission routine acquires the same mutex during its checks.
+CreateMutexExW, native owner/DACL validation, zero-wait acquisition,
+same-OS-thread release and explicit refusal of an observed abandoned
+mutex are used. A missing or expired mutex object is not crash-history
+proof; permanent state remains necessary. The mutex is a cooperative
+boundary for updated Guidon binaries running under the same worker SID.
+Different worker SID ownership or ACL mismatch fails closed. It does not
+exclude old binaries, external backup software or administrators.
+
+Before legacy reservation the updated legacy path also reconciles all
+present AD claim records and refuses any conflicting disk or operation.
+A wholly absent AD state root is accepted for a legacy-only installation;
+a present incomplete or inaccessible namespace is held. The AD admission
+routine still requires both namespaces. No AD reservation or execution
+path has been enabled. Admission releases the mutex on return, so a future
+execution integration must hold ownership continuously from authorization
+revalidation through capture and cleanup, not reuse the observation as a
+lease. Native tests exercise a unique local test mutex under the CI token,
+not Global service-account behavior. Deploying older legacy executables
+alongside the new profile is not safe coordination; update or disable them
+before protected AD capture. No current lab services are changed.

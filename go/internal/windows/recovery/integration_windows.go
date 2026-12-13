@@ -6,6 +6,7 @@ package recovery
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"syscall"
 	"io"
@@ -19,6 +20,10 @@ func RunApprovedLabCapture(sid,drive,volume string,minimum uint64,approval LabCa
 	r=nativeCaptureResult{ExitCode:-1,State:"not_started"}
 	if output==nil {return r,fmt.Errorf("output required")}
 	if err:=approval.validate();err!=nil {return r,err}
+	if _,err:=ObserveWorkerIdentity(sid);err!=nil{return r,err}
+	ownershipLock,err:=acquireSharedCaptureLock(sid)
+	if err!=nil{return r,err}
+	defer func(){err=errors.Join(err,ownershipLock.close())}()
 	plan,obs,err:=InspectStagedCapturePolicy(sid,drive,volume,minimum)
 	if err!=nil {return r,err}
 	if err:=approval.matchValues(obs.OperationID,obs.PolicySHA256,obs.AuthorityPin);err!=nil {return r,err}
@@ -35,6 +40,7 @@ func RunApprovedLabCapture(sid,drive,volume string,minimum uint64,approval LabCa
 	ownership,err:=InspectBackupOwnership()
 	if err!=nil {return r,err}
 	if ownership.State!="no_active_job_or_policy_observed" {return r,fmt.Errorf("native backup ownership: %s",ownership.State)}
+	if err:=inspectLegacyADConflict(sid,p.OperationID,plan.Preflight.DestinationLayout.DiskID);err!=nil{return r,err}
 	res,err:=reserveLocalCapture(p,obs.PolicySHA256,plan.Preflight.DestinationLayout.DiskID,time.Now().UTC())
 	if err!=nil {return r,err}
 	defer func(){if closeErr:=res.close();closeErr!=nil && err==nil {err=closeErr;r.State="held_state_close_failed"}}()

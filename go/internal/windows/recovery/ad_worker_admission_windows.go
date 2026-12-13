@@ -94,6 +94,9 @@ func inspectADWorkerAdmission(expectedSID string,job,jobSig,approval,approvalSig
 	out.VerificationState="not_established"
 	worker,err:=ObserveWorkerIdentity(expectedSID)
 	if err!=nil{return out,err}
+	ownershipLock,err:=acquireSharedCaptureLock(worker.SID)
+	if err!=nil{return out,err}
+	defer func(){err=errors.Join(err,ownershipLock.close())}()
 	trust,err:=loadADProvisionedTrust(worker.SID)
 	if err!=nil{return out,err}
 	profile,err:=loadADReviewedProfileDigest(worker.SID)
