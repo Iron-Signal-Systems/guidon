@@ -74,7 +74,11 @@ func RunADNativeCandidate(expectedSID string,job,jobSig,approval,approvalSig []b
 		ReviewAndReserve:func(inventory ad.VSSInventory)([]string,error){
 			out.FailureStage="review_and_reserve"
 			volumes,err:=s.reviewAndReserve(inventory)
-			if err!=nil{return nil,err}
+			if err!=nil{
+				var gate *adAdmissionStageError
+				if errors.As(err,&gate){out.FailureStage=gate.stage}
+				return nil,err
+			}
 			if s.evidence.JobSHA256!=evidence.JobSHA256||s.evidence.ApprovalSHA256!=evidence.ApprovalSHA256||s.evidence.Job.Operation!=evidence.Job.Operation{return nil,fmt.Errorf("candidate authorization changed")}
 			out.FailureStage="vss_snapshot"
 			return volumes,nil
