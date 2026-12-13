@@ -20,6 +20,7 @@ type ADLabJobRequest struct {
 	ProfileSHA256,ScopeSHA256 string
 	MinimumAvailableBytes uint64
 	Lifetime time.Duration
+	FullWriterCandidate bool
 }
 
 type ADLabArtifacts struct{
@@ -61,6 +62,7 @@ func IssueADLabJob(r ADLabJobRequest,now time.Time)(ADLabArtifacts,error){
 		DomainSID:r.DomainSID,WorkerSID:r.WorkerSID,DestinationDrive:r.Drive,DestinationVolumeGUID:r.VolumeGUID,
 		DestinationDiskID:r.DiskID,MinimumAvailableBytes:r.MinimumAvailableBytes,
 		IssuedAt:now.Format(time.RFC3339Nano),ExpiresAt:now.Add(r.Lifetime).Format(time.RFC3339Nano)}
+	if r.FullWriterCandidate{p.Operation=adFullCandidateOperation;p.Profile=adFullCandidateProfile}
 	b,err:=json.Marshal(p)
 	if err!=nil{return out,err}
 	if _,err:=decodeADCaptureJob(b,now);err!=nil{return out,err}

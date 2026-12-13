@@ -39,6 +39,7 @@ const (
 	vssDeleteSnapshots=39
 	vssIsVolumeSupported=44
 	vssCopyBackupType=5
+	vssFullBackupType=1
 	vssCopyBackupSchema=0x10
 )
 
@@ -67,7 +68,11 @@ type adVSSExplicitComponent struct {
 // Reject copy-schema fallback before any PrepareForBackup event. This is
 // deliberately stricter than VSS's default behavior.
 // https://learn.microsoft.com/windows/win32/api/vss/ne-vss-vss_backup_type
-func adVSSCopyComponents(inventory VSSInventory)([]adVSSExplicitComponent,error){
+func adVSSCopyComponents(inventory VSSInventory)([]adVSSExplicitComponent,error){return adVSSComponentsForMode(inventory,false)}
+
+// FULL semantics are permitted only by the separate candidate coordinator.
+// This never expands selection to all writers or the entire OS.
+func adVSSComponentsForMode(inventory VSSInventory,fullCandidate bool)([]adVSSExplicitComponent,error){
 	selection,err:=SelectADWriterCandidates(inventory)
 	if err!=nil{return nil,err}
 	if len(selection.Blockers)!=0||selection.State!="candidate_dependency_closure_observed"{
@@ -78,7 +83,8 @@ func adVSSCopyComponents(inventory VSSInventory)([]adVSSExplicitComponent,error)
 	out:=make([]adVSSExplicitComponent,0)
 	for _,w:=range selection.Writers{
 		meta,ok:=byInstance[w.InstanceID]
-		if !ok||meta.WriterID!=w.WriterID||meta.BackupSchema&vssCopyBackupSchema==0{
+		if !ok||meta.WriterID!=w.WriterID{return nil,fmt.Errorf("selected VSS writer identity mismatch")}
+		if !fullCandidate&&meta.BackupSchema&vssCopyBackupSchema==0{
 			return nil,fmt.Errorf("selected VSS writer lacks explicit copy backup support: %s",w.WriterID)
 		}
 		instance,err:=parseADNativeGUID(w.InstanceID)
@@ -144,7 +150,9 @@ func (r *adCopyRequester) async(slot int,label string)error{
 // openADCopyRequester gathers metadata using the SAME object that will later
 // select components and create the snapshot. Never reuse discovery instances
 // from a different requester. This only initializes and gathers metadata.
-func openADCopyRequester()(r *adCopyRequester,err error){
+func openADCopyRequester()(r *adCopyRequester,err error){return openADRequesterForMode(false)}
+
+func openADRequesterForMode(fullCandidate bool)(r *adCopyRequester,err error){
 	if unsafe.Sizeof(uintptr(0))!=8{return nil,fmt.Errorf("unsupported VSS ABI")}
 	host,err:=DiscoverLocal()
 	if err!=nil{return nil,err}
@@ -169,7 +177,9 @@ func openADCopyRequester()(r *adCopyRequester,err error){
 	if session.backup==nil||session.backup.vtable==nil{return nil,fmt.Errorf("null VSS requester")}
 	if err=vssOK("InitializeForBackup",session.call(vssInitializeForBackup,0));err!=nil{return nil,err}
 	if err=vssOK("SetContext",session.call(vssSetContext,0));err!=nil{return nil,err}
-	if err=vssOK("SetBackupState",session.call(vssSetBackupState,1,0,vssCopyBackupType,0));err!=nil{return nil,err}
+	backupType:=uintptr(vssCopyBackupType)
+	if fullCandidate{backupType=vssFullBackupType}
+	if err=vssOK("SetBackupState",session.call(vssSetBackupState,1,0,backupType,0));err!=nil{return nil,err}
 	if err=session.async(vssGatherWriterMetadata,"GatherWriterMetadata");err!=nil{return nil,err}
 	session.metadata=true
 	var count uint32
@@ -189,7 +199,7 @@ func openADCopyRequester()(r *adCopyRequester,err error){
 	}
 	session.inventory=VSSInventory{ObservedUTC:time.Now().UTC(),Host:host,Writers:writers,
 		State:"writer_metadata_observed_coverage_unverified",CaptureState:"not_performed",RecoveryState:"not_performed"}
-	session.components,err=adVSSCopyComponents(session.inventory)
+	session.components,err=adVSSComponentsForMode(session.inventory,fullCandidate)
 	if err!=nil{return nil,err}
 	session.stage="metadata_ready"
 	return session,nil

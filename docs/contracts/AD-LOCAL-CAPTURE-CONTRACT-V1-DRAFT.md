@@ -784,3 +784,30 @@ requiring exact owner and ACEs; it does not accept inherited ACEs,
 unprotected ACLs or changed access masks. No on-disk ACL modification
 is required by this correction. The discovery result is not yet a
 native worker custody verification or a completed capture.
+
+## DC16 native writer schema observation and explicit FULL candidate
+
+DC16 reported Registry schema 0, DFSR 323, NTDS 256 and every
+selected declaration mask 3855 (0xF0F). None advertised COPY (0x10).
+Microsoft VSS_BACKUP_TYPE documents full semantics for writer data
+when COPY is unsupported. The strict COPY path stays unchanged.
+An independently signed ad_directory_services_full_candidate job
+with local_ad_full_candidate_v1_draft profile now explicitly permits
+VSS_BT_FULL only for the candidate coordinator. Issue with
+ad-issue-job -full-writer-candidate and separately approve exact bytes.
+The native selection remains the AD writers and their required
+dependency closure, not all system writers or a whole-system backup.
+The FULL candidate exposes no successful component or BackupComplete
+operations; it aborts the unfinished requester during cleanup. No
+guarantee of absence of writer-side effects is made until native
+testing; use only the isolated lab after reviewing this profile.
+Neither backup mode can claim restore eligibility. The reviewed
+profile digest and job/approval must be provisioned independently.
+Reference: https://learn.microsoft.com/windows/win32/api/vss/ne-vss-vss_backup_type
+
+DC16 effective SeSecurityPrivilege was assigned only to BUILTIN
+Administrators; Backup Operators already has SeBackupPrivilege.
+The worker requires both existing privileges; no account rights are
+changed by this code. Assign the sensitive security right only to the
+dedicated lab gMSA if explicitly approved, preserve the existing
+administrators assignment and verify a fresh service token.

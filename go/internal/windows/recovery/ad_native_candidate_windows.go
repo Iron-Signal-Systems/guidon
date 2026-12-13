@@ -25,6 +25,7 @@ type ADNativeCandidateResult struct {
 	Publication adLocalPublicationEvidence
 	Coverage adCaptureCoverageReport
 	State string
+	WriterBackupMode string
 }
 
 // RunADNativeCandidate is the dedicated candidate-service entry. The
@@ -40,6 +41,16 @@ func RunADNativeCandidate(expectedSID string,job,jobSig,approval,approvalSig []b
 	t,err:=loadADPackageTrust(expectedSID)
 	if err!=nil{return out,err}
 	if err:=t.matchProducer(private);err!=nil{return out,err}
+	// Verify signatures before choosing native requester semantics. Admission
+	// independently re-verifies the exact artifacts before permanent claims.
+	authority,err:=loadADProvisionedTrust(expectedSID)
+	if err!=nil{return out,err}
+	evidence,err:=VerifyADCaptureArtifacts(job,jobSig,approval,approvalSig,authority,time.Now().UTC())
+	if err!=nil{return out,err}
+	if evidence.Job.ProfileSHA256!=t.ProfileSHA256||evidence.Job.WorkerSID!=expectedSID{return out,fmt.Errorf("candidate profile or worker differs from protected trust")}
+	run:=ad.RunADCopyCandidateSession
+	out.WriterBackupMode="copy"
+	if evidence.Job.Operation==adFullCandidateOperation{run=ad.RunADFullWriterCandidateSession;out.WriterBackupMode="full_writer_candidate_only"}
 	s,err:=openADSessionAdmission(expectedSID,job,jobSig,approval,approvalSig)
 	if err!=nil{return out,err}
 	defer func(){err=errors.Join(err,s.close());if err!=nil{out.State="candidate_held"}}()
@@ -49,8 +60,13 @@ func RunADNativeCandidate(expectedSID string,job,jobSig,approval,approvalSig []b
 		if producer!=nil{producer.close()}
 		if p!=nil{err=errors.Join(err,p.close())}
 	}()
-	out.Session,err=ad.RunADCopyCandidateSession(ad.ADCopyCandidateHooks{
-		ReviewAndReserve:s.reviewAndReserve,
+	out.Session,err=run(ad.ADCopyCandidateHooks{
+		ReviewAndReserve:func(inventory ad.VSSInventory)([]string,error){
+			volumes,err:=s.reviewAndReserve(inventory)
+			if err!=nil{return nil,err}
+			if s.evidence.JobSHA256!=evidence.JobSHA256||s.evidence.ApprovalSHA256!=evidence.ApprovalSHA256||s.evidence.Job.Operation!=evidence.Job.Operation{return nil,fmt.Errorf("candidate authorization changed")}
+			return volumes,nil
+		},
 		Journal:s.journal,
 		Capture:func(maps []ad.ADCopySnapshot,docs []ad.ADCopyDocument)error{
 			if !s.reserved||!s.journaled||len(maps)==0{return fmt.Errorf("candidate requires reserved and journaled native maps")}

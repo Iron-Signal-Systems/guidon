@@ -49,7 +49,7 @@ func newADReplayRecord(e ADCaptureSignatureEvidence,now time.Time)(adReplayRecor
 	if e.SignatureState!="distinct_signatures_verified_supplied_pins" ||
 		e.AuthorizationState!="not_established" || e.ReplayState!="not_checked" ||
 		e.CaptureState!="not_performed" || a.JobID!=p.JobID || a.JobSHA256!=e.JobSHA256 ||
-		p.Operation!=adCaptureOperation || a.Operation!=p.Operation || a.Result!="authorized" ||
+		!validADCaptureMode(p.Operation,p.Profile) || a.Operation!=p.Operation || a.Result!="authorized" ||
 		!lowerHex(p.Nonce,64) || p.Nonce==strings.Repeat("0",64){
 		return adReplayRecord{},fmt.Errorf("invalid AD signature evidence for proposed replay record")
 	}

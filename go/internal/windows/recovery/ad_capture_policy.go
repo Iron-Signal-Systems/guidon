@@ -18,6 +18,8 @@ const (
 	adCaptureApprovalPurpose = "GUIDON:LOCAL-AD-CAPTURE-APPROVAL:V1"
 	adCaptureOperation = "ad_directory_services_copy"
 	adCaptureProfile = "local_ad_capture_v1_draft"
+	adFullCandidateOperation = "ad_directory_services_full_candidate"
+	adFullCandidateProfile = "local_ad_full_candidate_v1_draft"
 )
 
 // ADCaptureJob is a draft standalone request, not the remote Job v1
@@ -124,10 +126,14 @@ func adCaptureLifetime(issued,expires string,now time.Time,max time.Duration)(ti
 	return start,end,nil
 }
 
+func validADCaptureMode(operation,profile string)bool{
+	return (operation==adCaptureOperation&&profile==adCaptureProfile)||(operation==adFullCandidateOperation&&profile==adFullCandidateProfile)
+}
+
 func decodeADCaptureJob(payload []byte,now time.Time)(ADCaptureJob,error){
 	var p ADCaptureJob
 	if err:=flatJSON(payload,&p,"schema","schema_version","job_id","operation_id","nonce","operation","profile","profile_sha256","scope_sha256","host","domain_guid","domain_sid","worker_sid","destination_drive","destination_volume_guid","destination_disk_id","minimum_available_bytes","issued_at","expires_at");err!=nil{return p,err}
-	if p.Schema!="guidon.local_ad_capture_job"||p.SchemaVersion!=1||p.Operation!=adCaptureOperation||p.Profile!=adCaptureProfile{
+	if p.Schema!="guidon.local_ad_capture_job"||p.SchemaVersion!=1||!validADCaptureMode(p.Operation,p.Profile){
 		return p,fmt.Errorf("unsupported AD capture job or profile")
 	}
 	if !nonzeroUUID(p.JobID,true)||!nonzeroUUID(p.OperationID,true)||p.JobID==p.OperationID||

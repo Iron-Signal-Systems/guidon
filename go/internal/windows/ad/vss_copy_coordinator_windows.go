@@ -125,8 +125,10 @@ func RunADCopySession(h ADCopySessionHooks)(ADCopySessionResult,error){
 	return runADCopySession(ops,h)
 }
 
-func openADCopySessionOps()(adCopySessionOps,error){
-	r,err:=openADCopyRequester()
+func openADCopySessionOps()(adCopySessionOps,error){return openADSessionOpsForMode(false)}
+
+func openADSessionOpsForMode(fullCandidate bool)(adCopySessionOps,error){
+	r,err:=openADRequesterForMode(fullCandidate)
 	if err!=nil{return adCopySessionOps{},err}
 	ops:=adCopySessionOps{
 		inventory:r.inventory,
@@ -160,14 +162,24 @@ func openADCopySessionOps()(adCopySessionOps,error){
 		},
 		complete:r.complete,close:r.close,
 	}
+	if fullCandidate{
+		// Do not expose successful completion operations in FULL candidate mode.
+		ops.markSuccessful=nil;ops.requesterDocument=nil;ops.complete=nil
+	}
 	return ops,nil
 }
 
 // RunADCopyCandidateSession intentionally leaves VSS success flags unset.
 // Caller must authorize the candidate operation and retain exclusive custody.
-func RunADCopyCandidateSession(h ADCopyCandidateHooks)(ADCopySessionResult,error){
+func RunADCopyCandidateSession(h ADCopyCandidateHooks)(ADCopySessionResult,error){return runNativeADCandidate(h,false)}
+
+// RunADFullWriterCandidateSession requires a separately authorized FULL
+// candidate operation. It never reports successful backup completion.
+func RunADFullWriterCandidateSession(h ADCopyCandidateHooks)(ADCopySessionResult,error){return runNativeADCandidate(h,true)}
+
+func runNativeADCandidate(h ADCopyCandidateHooks,fullCandidate bool)(ADCopySessionResult,error){
 	if h.ReviewAndReserve==nil||h.Journal==nil||h.Capture==nil||h.PersistCandidate==nil{return ADCopySessionResult{},fmt.Errorf("all AD candidate capture gates required")}
-	ops,err:=openADCopySessionOps()
+	ops,err:=openADSessionOpsForMode(fullCandidate)
 	if err!=nil{return ADCopySessionResult{Stage:"requester_open_failed",CleanupState:"unverified"},err}
 	return runADCopyCandidateSession(ops,h)
 }

@@ -66,6 +66,7 @@ func adIssueJob(args []string)error{
 	f.Uint64Var(&gib,"minimum-free-gib",0,"minimum free GiB")
 	f.DurationVar(&r.Lifetime,"lifetime",0,"job lifetime")
 	f.BoolVar(&reviewed,"issue-candidate-job",false,"explicit engineering candidate intent")
+	f.BoolVar(&r.FullWriterCandidate,"full-writer-candidate",false,"explicit AD-only VSS FULL writer semantics, never successful completion")
 	if err:=f.Parse(args);err!=nil{return err}
 	if f.NArg()!=0||!reviewed||confirm==""||confirm!=r.ScopeSHA256||gib==0||gib>1<<34-1||!filepath.IsAbs(out){return fmt.Errorf("explicit reviewed candidate job required")}
 	r.MinimumAvailableBytes=gib<<30
