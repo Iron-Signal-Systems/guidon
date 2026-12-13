@@ -443,3 +443,39 @@ Windows CI tests use ordinary temporary directories with synthetic
 payloads, test independent package verification, refusal to overwrite,
 and interrupted directory retention. Production GUID volume and gMSA
 access remain untested. No live destination is touched.
+
+## Candidate reconciliation and volume flush boundary
+
+Reconciliation independently opens the exact operation directory and
+five fixed members, requires externally supplied receipt and commit
+digests and producer pin, verifies the signature and marker binding,
+hashes both ciphertext files, and holds native read handles against
+write/delete through final identity and membership checks. It neither
+repairs nor resumes interrupted storage. Missing, conflicting, altered,
+or unreadable members remain held. No recipient private key is needed
+for this ciphertext-only check. It does not replace the off-host
+plaintext/per-entry verifier or establish AD recovery eligibility.
+
+A separate internal administrative boundary can perform a volume-wide
+FlushFileBuffers after reconciliation while member handles remain held.
+It revalidates the signed drive, volume GUID, GPT disk identity and the
+actual opened volume extent; it uses the exact GUID device without a
+trailing slash, requests write access solely for the flush, and never
+writes raw bytes, locks/dismounts volumes or enables privileges. Microsoft
+requires administrative privileges for this operation. Do not grant the
+ordinary gMSA broad administrator membership to make it succeed. The
+future privileged execution boundary must independently enforce
+authorization, source exclusion and continuous ownership. No executable
+calls the flush path. A successful flush request is not hardware or
+power-loss persistence proof. No claim is made that storage controllers
+honor flushes; external durability acceptance and persistent state
+integration remain required.
+
+Tests extend the temporary-directory package round trip with read-only
+reconciliation, wrong expected marker, injected flush failure, tampered
+ciphertext and refusal to flush invalid packages. Actual volume flush
+and gMSA behavior are not tested by these fixtures. The previous
+publication loop also now aggregates held-file close errors into the
+outer result rather than a shadowed loop-local error.
+
+Reference: https://learn.microsoft.com/windows/win32/api/fileapi/nf-fileapi-flushfilebuffers

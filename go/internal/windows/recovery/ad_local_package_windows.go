@@ -207,6 +207,8 @@ func (p *adLocalPackage)finish(signer ed25519.PrivateKey,producerPin,jobPin,appr
 	if err!=nil{return out,err}
 	if r.OperationID!=p.operation{return out,fmt.Errorf("local receipt operation mismatch")}
 	if err:=checkADLocalNames(p.path,adLocalDataName,adLocalManifestName,adLocalReceiptName,adLocalSignatureName);err!=nil{return out,err}
+	var held []*os.File
+	defer func(){for _,f:=range held{err=errors.Join(err,f.Close())}}()
 	for _,want:=range []struct{name,sha string; size uint64}{
 		{adLocalDataName,r.DataCipherSHA256,r.DataCipherBytes},
 		{adLocalManifestName,r.ManifestCipherSHA256,r.ManifestCipherBytes},
@@ -215,7 +217,7 @@ func (p *adLocalPackage)finish(signer ed25519.PrivateKey,producerPin,jobPin,appr
 	}{
 		f,info,err:=readADLocalFile(adJoinNative(p.path,want.name),p.dirHandle,want.size)
 		if err!=nil{return out,err}
-		defer func(){err=errors.Join(err,f.Close())}()
+		held=append(held,f)
 		d,n,err:=adLocalReadback(f,info,want.size)
 		if err!=nil{return out,err}
 		if d!=want.sha||n!=want.size{return out,fmt.Errorf("local recovery ciphertext or receipt readback mismatch")}
