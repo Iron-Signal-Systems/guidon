@@ -91,6 +91,12 @@ func (r *adShadowReader) directory(original,spec string,limit int)([]adPreviewEn
 	if err:=validateADFileSpec(spec);err!=nil{return nil,err}
 	root,parts,err:=r.path(original)
 	if err!=nil{return nil,err}
+	dir,err:=r.checkedDirectoryPath(root,parts)
+	if err!=nil{return nil,err}
+	return r.readDirectory(dir,spec,limit)
+}
+
+func (r *adShadowReader) checkedDirectoryPath(root string,parts []string)(string,error){
 	dir:=root
 	check:=func(p string)error{
 		if r.checked[p]{return nil}
@@ -99,12 +105,12 @@ func (r *adShadowReader) directory(original,spec string,limit int)([]adPreviewEn
 		r.checked[p]=true
 		return nil
 	}
-	if err:=check(dir);err!=nil{return nil,err}
+	if err:=check(dir);err!=nil{return "",err}
 	for _,part:=range parts{
 		dir=adJoinNative(dir,part)
 		if err:=check(dir);err!=nil{return nil,err}
 	}
-	return r.readDirectory(dir,spec,limit)
+	return dir,nil
 }
 
 func checkADShadowDirectory(path string)(err error){

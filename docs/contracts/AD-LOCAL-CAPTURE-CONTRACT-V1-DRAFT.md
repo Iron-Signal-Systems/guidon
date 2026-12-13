@@ -290,3 +290,34 @@ The current reader and inventory are not reachable from the CLI or
 service. Same-session integration, authoritative exclusion resolution,
 snapshot metadata and BackupRead stream capture, package encryption,
 cleanup journaling and native snapshot acceptance are still required.
+
+## Native NTFS backup stream capture
+
+The internal shadow reader now shares its checked-directory traversal
+with a no-follow object reader. It opens only a mapped shadow object
+with synchronous GENERIC_READ, READ_CONTROL and ACCESS_SYSTEM_SECURITY
+access and backup semantics. It refuses type mismatches and EFS objects;
+there is no reduced-rights retry. Native BackupRead uses a fixed 256 KiB
+buffer with bProcessSecurity enabled and releases its context on success
+or failure. The production path does not enable additional privileges.
+Microsoft documents that ACCESS_SYSTEM_SECURITY is needed for SACL
+capture; actual privilege/descriptor coverage needs native acceptance.
+
+A bounded framing parser transfers the exact WIN32_STREAM_ID headers,
+names and payload bytes to a supplied writer, hashes the complete byte
+stream and requires security stream presence and the expected reparse
+stream relationship. It preserves known NTFS stream types, rejects
+unknown or truncated streams and byte-budget exhaustion, and does not
+skip bad data. Native file identity, link count, attributes, timestamps
+and size are separately retained. No plaintext file or package is created
+by these primitives; the future integration must supply an authenticated
+encrypted sink and withhold publication after any failure. The presence
+of a security stream is not independent proof of all ACL/SACL contents;
+hard-link restoration, sparse ranges, reparse payload interpretation,
+directory metadata and full coverage remain unverified. A temporary
+ordinary-file/ADS test exercises native BackupRead without asserting
+SACL access. The requester is still not wired to actual capture.
+
+References:
+- https://learn.microsoft.com/windows/win32/api/winbase/nf-winbase-backupread
+- https://learn.microsoft.com/windows/win32/api/winbase/ns-winbase-win32_stream_id
