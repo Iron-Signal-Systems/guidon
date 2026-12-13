@@ -200,3 +200,34 @@ lease. Native tests exercise a unique local test mutex under the CI token,
 not Global service-account behavior. Deploying older legacy executables
 alongside the new profile is not safe coordination; update or disable them
 before protected AD capture. No current lab services are changed.
+
+## Native AD VSS requester — initial lifecycle
+
+An internal, single-use Windows amd64 requester now initializes COM and
+VSS, selects component-mode VSS_CTX_BACKUP with VSS_BT_COPY, gathers
+detailed metadata in the same requester, derives explicit component
+selection, checks source-volume support, starts and populates a snapshot
+set, and provides ordered PrepareForBackup and DoSnapshotSet methods.
+Native GUID by-value arguments use indirect storage on x64. Slots are
+derived from the Windows SDK vsbackup.h. Copy-schema support is required
+for every selected writer: Microsoft documents fallback to full backup
+for writers without VSS_BS_COPY, so the draft refuses rather than silently
+accepts that behavior. Native schema observations on DC16 still need review.
+
+This is an internal implementation only, not wired to a CLI/service or
+authorization consumer. No snapshot method is currently invoked. A future
+caller must bind the same-session metadata to reviewed scope, hold
+continuous exclusive ownership, persist set/volume/snapshot IDs, confirm
+writer state, obtain snapshot device mappings, and read protected files and
+metadata from the actual shadow copies. AbortBackup and requester release
+are available for incomplete sessions; explicit owned-snapshot deletion,
+async cancellation reconciliation, writer status and BackupComplete are
+not yet implemented. The current session cannot report backup success.
+Native COM calls can block beyond requested wait time; timeout does not
+prove that a snapshot was not created. No current code may treat release
+as cleanup proof.
+
+References:
+- https://learn.microsoft.com/windows/win32/vss/simple-shadow-copy-creation-for-backup
+- https://learn.microsoft.com/windows/win32/api/vss/ne-vss-vss_backup_type
+- https://learn.microsoft.com/windows/win32/vss/determining-writer-status
