@@ -258,3 +258,14 @@ func runADCopySessionMode(o adCopySessionOps,h ADCopySessionHooks,persistCandida
 	out.Stage="backup_complete_writer_status_observed"
 	return out,nil
 }
+
+// InspectADFullCandidateMetadata observes the same requester metadata as
+// FULL candidate execution, without selecting components, defining a
+// snapshot set, preparing writers or invoking any capture hook.
+func InspectADFullCandidateMetadata(inspect func(VSSInventory)error)(err error){
+	if inspect==nil{return fmt.Errorf("metadata observer required")}
+	ops,err:=openADSessionOpsForMode(true)
+	if err!=nil{return err}
+	defer func(){err=errors.Join(err,ops.close())}()
+	return inspect(ops.inventory)
+}
