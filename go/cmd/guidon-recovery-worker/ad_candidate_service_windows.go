@@ -6,6 +6,9 @@ package main
 
 import (
 	"encoding/json"
+	"encoding/binary"
+	"io"
+	"path/filepath"
 	"errors"
 	"flag"
 	"fmt"
@@ -182,9 +185,16 @@ func verifyADIngressServer(pipe syscall.Handle,expectedSID string)error{
 func submitADCandidate(args []string)error{
 	f:=flag.NewFlagSet("submit-ad-candidate",flag.ContinueOnError)
 	sid:=f.String("expected-sid","","exact service gMSA SID")
+	jobDir:=f.String("job-directory","","local exact job artifacts")
+	approvalDir:=f.String("approval-directory","","local exact approval artifacts")
+	sigID:=f.String("signature-id","","receipt signature UUIDv7")
 	if err:=f.Parse(args);err!=nil{return err}
 	if f.NArg()!=0||*sid==""{return fmt.Errorf("expected gMSA SID required")}
-	b,err:=readADIngressInput(os.Stdin)
+	var b []byte
+	var err error
+	if *jobDir!=""||*approvalDir!=""||*sigID!=""{
+		b,err=buildADIngressFromArtifacts(*jobDir,*approvalDir,*sigID,os.Stdin)
+	}else{b,err=readADIngressInput(os.Stdin)}
 	if err!=nil{return err}
 	defer clear(b)
 	n,_:=syscall.UTF16PtrFromString(adCandidatePipe)
@@ -199,4 +209,32 @@ func submitADCandidate(args []string)error{
 	if written!=uint32(len(b)){return fmt.Errorf("short AD ingress message write")}
 	fmt.Println("AD_CANDIDATE_SUBMITTED_RESULT_NOT_ESTABLISHED")
 	return nil
+}
+
+// Public signed artifacts are read from explicit paths. Only the
+// exact 32-byte producer seed is read from stdin. No private frame
+// is staged on disk by this process.
+func buildADIngressFromArtifacts(jobDir,approvalDir,id string,seedInput io.Reader)(out []byte,err error){
+	if !filepath.IsAbs(jobDir)||!filepath.IsAbs(approvalDir)||len(id)!=36{return nil,fmt.Errorf("exact artifact directories and signature UUID required")}
+	seed,err:=io.ReadAll(io.LimitReader(seedInput,33))
+	defer clear(seed)
+	if err!=nil||len(seed)!=32{return nil,fmt.Errorf("exact 32-byte producer seed required on stdin")}
+	b:=make([]byte,adIngressHeader,adIngressMax)
+	defer func(){if err!=nil{clear(b)}}()
+	copy(b,adIngressMagic)
+	copy(b[24:60],id)
+	copy(b[60:92],seed)
+	for i,path:=range []string{filepath.Join(jobDir,"job.json"),filepath.Join(jobDir,"job.sig"),filepath.Join(approvalDir,"approval.json"),filepath.Join(approvalDir,"approval.sig")}{
+		f,e:=os.Open(path)
+		if e!=nil{return nil,e}
+		raw,e:=io.ReadAll(io.LimitReader(f,adIngressMaxArtifact+1))
+		e=errors.Join(e,f.Close())
+		if e!=nil||len(raw)==0||len(raw)>adIngressMaxArtifact{return nil,fmt.Errorf("invalid signed artifact input")}
+		binary.LittleEndian.PutUint32(b[8+i*4:],uint32(len(raw)))
+		b=append(b,raw...)
+	}
+	r,err:=decodeADIngress(b)
+	if err!=nil{return nil,err}
+	r.close()
+	return b,nil
 }

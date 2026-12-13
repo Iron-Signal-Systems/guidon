@@ -20,6 +20,11 @@ func main() {
 }
 
 func run(args []string) error {
+	if len(args)>0{switch args[0]{
+	case "ad-issue-job":return adIssueJob(args[1:])
+	case "ad-approve-job":return adApproveJob(args[1:])
+	case "ad-generate-custody":return adGenerateCustody(args[1:])
+	}}
 	f:=flag.NewFlagSet("guidon-local-policy",flag.ContinueOnError)
 	var r recovery.LabPolicyRequest
 	var out,review string

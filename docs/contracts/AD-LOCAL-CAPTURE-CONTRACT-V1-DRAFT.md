@@ -744,3 +744,32 @@ disk, verify inheritance, and retain independent custody. No existing
 G: or H: recovery disk is selected or altered. Native pipe transport,
 root ACL normalization, service registration, producer-key custody
 and DC16 capture must still be tested; CI is not native DC acceptance.
+
+## Initial lab issuance and operator preparation
+
+The existing guidon-local-policy executable now has three separate AD
+verbs: ad-generate-custody (off-DC only, under an independently secured
+parent), ad-issue-job (explicit reviewed scope and profile) and
+ad-approve-job (explicit operation and exact independently pinned job).
+The job and approval signing authorities are ephemeral and separate.
+The approval expires within fifteen minutes and cannot outlive the job.
+No MFA or independent human approval is claimed by these lab commands.
+The recipient private DER and producer seed are sensitive files held
+under the operator's independently verified off-DC ACL. The private
+recipient must never be copied to the protected forest. The producer
+seed is read by the local submission client through stdin; the client
+can assemble the binary message from separate signed artifact files
+without staging the secret-bearing frame on disk. Windows mode bits
+alone do not prove private file ACL protection.
+
+Before a DC16 candidate test, use a new dedicated empty GPT/NTFS disk
+(not either prior recovery disk), collect ad-capture-contract with the
+actual drive and minimum, independently review its scope and the draft
+candidate profile, provision exact public trust, verify the required
+gMSA rights and dedicated disk ACL, then register the demand-start
+GuidonADCaptureCandidate service with the pinned worker executable
+and explicit limits. Do not start any capture on the old G: or H:
+disks. The native service/pipe, provider access, destination ACL and
+VSS copy semantics remain acceptance gates. A full executable runbook
+must use the actual observed destination identifiers; no placeholder
+identifier may be signed or used to modify storage.
