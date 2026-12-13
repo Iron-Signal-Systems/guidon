@@ -7,6 +7,7 @@ package recovery
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/Iron-Signal-Systems/guidon/go/internal/windows/ad"
@@ -20,11 +21,18 @@ func inspectADSameSessionContract(inventory ad.VSSInventory,job ADCaptureJob)(AD
 	if err!=nil{return ADCaptureContract{},err}
 	c,err:=buildADRecoveryScopeCandidate(inventory,meta,expandSourcePath,resolveSource)
 	if err!=nil{return ADCaptureContract{},err}
-	boundary,err:=inspectADRecursiveMounts(c,enumerateADMountedFolders)
-	if err!=nil{return ADCaptureContract{},err}
-	preview,err:=buildADFilePreview(boundary,expandSourcePath,resolveSource,readADPreviewDirectory)
-	if err!=nil{return ADCaptureContract{},err}
-	preview.Junctions,err=observeADJunctions(preview,readADJunction)
+	// Use the already assigned backup/security rights for bounded filesystem
+	// discovery as well as capture. Keep the VSS COM thread and the DNS
+	// provider outside this temporary impersonation token.
+	var preview ADFilePreview
+	err=withADReadToken(func()error{
+		boundary,err:=inspectADRecursiveMounts(c,enumerateADMountedFolders)
+		if err!=nil{return err}
+		preview,err=buildADFilePreview(boundary,expandSourcePath,resolveSource,readADPreviewDirectory)
+		if err!=nil{return err}
+		preview.Junctions,err=observeADJunctions(preview,readADJunction)
+		return err
+	})
 	if err!=nil{return ADCaptureContract{},err}
 	services,err:=InspectADDirectoryServices()
 	if err!=nil{return ADCaptureContract{},err}
@@ -99,6 +107,11 @@ type ADScopeDiagnostics struct {
 	Sections map[string]string `json:"sections"`
 	WriterBlockers int `json:"writer_blockers"`
 	ServiceBlockers int `json:"service_blockers"`
+	DNSState string `json:"dns_state"`
+	DNSDiagnostic string `json:"dns_diagnostic,omitempty"`
+	MountStates map[string]int `json:"mount_states"`
+	JunctionStates map[string]int `json:"junction_states"`
+	PreviewIssueStates map[string]int `json:"preview_issue_states"`
 }
 func InspectADScopeDigests(c ADCaptureContract)(out ADScopeDiagnostics,err error){
 	scope,hash,err:=BuildADCaptureScopeCandidate(c)
@@ -112,6 +125,21 @@ func InspectADScopeDigests(c ADCaptureContract)(out ADScopeDiagnostics,err error
 	for name,b:=range fields{out.Sections[name]=digest(b)}
 	out.WriterBlockers=len(c.Preview.Boundary.Candidate.Blockers)
 	out.ServiceBlockers=len(c.Services.Blockers)
+	out.DNSState=c.Services.DNSState
+	for _,v:=range c.Services.Blockers{
+		const prefix="DNS provider: DNS management provider failed: "
+		if strings.HasPrefix(v,prefix){
+			// The DNS subprocess diagnostic is constrained to fixed stage/category codes.
+			d:=strings.TrimPrefix(v,prefix)
+			if validADDNSDiagnostic(d){out.DNSDiagnostic=d}
+		}
+	}
+	out.MountStates=make(map[string]int)
+	for _,v:=range c.Preview.Boundary.VolumeMounts{out.MountStates[v.State]++}
+	out.JunctionStates=make(map[string]int)
+	for _,v:=range c.Preview.Junctions{out.JunctionStates[v.State]++}
+	out.PreviewIssueStates=make(map[string]int)
+	for _,v:=range c.Preview.Issues{out.PreviewIssueStates[v.Reason]++}
 	return out,nil
 }
 
