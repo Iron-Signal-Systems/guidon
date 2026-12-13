@@ -33,6 +33,16 @@ type ADPathCorrelation struct {
 	State string `json:"state"`
 }
 
+// ADSnapshotExclusionObservation preserves declarations from every observed
+// writer, not only selected AD writers. Snapshot exclusions may affect
+// source availability independently of which components we select.
+type ADSnapshotExclusionObservation struct {
+	WriterID string `json:"writer_id"`
+	InstanceID string `json:"instance_id"`
+	State string `json:"state"`
+	FileSets []ad.VSSFileSet `json:"file_sets"`
+}
+
 // ADRecoveryScopeCandidate combines independently observed metadata. It is
 // intentionally not a signed policy, consistent snapshot, or coverage proof.
 type ADRecoveryScopeCandidate struct {
@@ -43,6 +53,8 @@ type ADRecoveryScopeCandidate struct {
 	DomainSID string `json:"domain_sid"`
 	Selection ad.ADSelection `json:"selection"`
 	SelectedWriters []ad.VSSWriterObservation `json:"selected_writers"`
+	SnapshotExclusionWriters []ADSnapshotExclusionObservation `json:"snapshot_exclusion_writers"`
+	SnapshotExclusionState string `json:"snapshot_exclusion_state"`
 	DeclaredSets []ADDeclaredFileSet `json:"declared_file_sets"`
 	RootObservations []ADWriterPathObservation `json:"root_observations"`
 	ObservedVolumes []string `json:"observed_root_volumes"`
@@ -103,12 +115,14 @@ func buildADRecoveryScopeCandidate(inventory ad.VSSInventory, meta ad.RecoveryMe
 	out.DirectoryDNSZoneCount = len(meta.DirectoryDNSZones)
 	out.Blockers = append([]string{}, selection.Blockers...)
 	out.SelectedWriters = make([]ad.VSSWriterObservation, 0)
+	out.SnapshotExclusionWriters = make([]ADSnapshotExclusionObservation, 0, len(inventory.Writers))
+	out.SnapshotExclusionState = "observed_writers_enumerated_matching_unverified"
 	out.DeclaredSets = make([]ADDeclaredFileSet, 0)
 	out.RootObservations = make([]ADWriterPathObservation, 0)
 	out.ObservedVolumes = make([]string, 0)
 	out.ConfiguredPaths = make([]ADPathCorrelation, 0)
 	out.OutstandingGates = []string{
-		"extended_snapshot_exclusions_and_writer_exclusion_matching",
+		"snapshot_and_writer_exclusion_matching",
 		"file_specification_matching_and_recursive_mount_coverage",
 		"alternate_source_and_restore_mapping_review",
 		"directory_dns_partition_completeness_and_server_configuration",
@@ -150,6 +164,12 @@ func buildADRecoveryScopeCandidate(inventory ad.VSSInventory, meta ad.RecoveryMe
 		return nil
 	}
 	for _, w := range inventory.Writers {
+		state := w.Details.SnapshotExclusionsState
+		out.SnapshotExclusionWriters = append(out.SnapshotExclusionWriters, ADSnapshotExclusionObservation{w.WriterID, w.InstanceID, state, w.Details.SnapshotExclusions})
+		if state != "snapshot_exclusions_observed" {
+			out.SnapshotExclusionState = "one_or_more_writers_not_observed"
+			out.Blockers = append(out.Blockers, "snapshot exclusion declarations unavailable: "+w.WriterID+"/"+w.InstanceID)
+		}
 		if _, ok := selected[strings.ToLower(w.InstanceID)]; !ok {
 			continue
 		}

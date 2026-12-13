@@ -152,3 +152,31 @@ not DNS server configuration coverage. Extended VSS snapshot exclusions,
 recursive mount coverage, exact files, security/registry and DNS service
 requirements, writer health, destination safety, encryption and independent
 authority remain outstanding. No capture or restoration occurs.
+
+## Extended snapshot exclusions and mounted-folder boundaries
+
+Detailed discovery now queries the native IVssExamineWriterMetadataEx2
+interface for each observed writer. E_NOINTERFACE is explicit unavailable
+evidence, not a zero-exclusion assertion. Other native failures reject the
+observation. Snapshot exclusion descriptors retain path, filespec and
+recursion, not invented backup masks or alternate locations. The AD candidate
+retains these declarations from every observed writer, including unselected
+writers; unavailable exclusion metadata blocks the candidate. The evidence
+digest covers these fields. This does not prove every installed writer was
+observed, or implement exclusion matching against actual files.
+
+`guidon-ad.exe vss-ad-boundaries` additionally enumerates registered mounted
+folders on each distinct selected recursive-root volume, using native volume
+mount APIs. It reports potential crossings by directory-segment boundary,
+including unresolved target volume identities. A crossing requires review;
+it is not automatically selected or traversed. Enumeration failures remain
+explicit. No observed registered crossing does not establish that ordinary
+junctions, symbolic links, other reparse points, or changes during capture
+are absent. The observations are bounded and non-atomic; coverage remains
+unestablished. Actual file matching, alternate sources, writer state,
+destination and independent authorization remain separate requirements.
+
+References:
+- https://learn.microsoft.com/windows/win32/api/vsbackup/nl-vsbackup-ivssexaminewritermetadataex2
+- https://learn.microsoft.com/windows/win32/api/fileapi/nf-fileapi-findfirstvolumemountpointw
+- https://learn.microsoft.com/windows/win32/api/fileapi/nf-fileapi-findnextvolumemountpointw

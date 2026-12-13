@@ -89,7 +89,7 @@ type VSSComponentObservation struct {
 	Dependencies []VSSDependency `json:"dependencies"`
 }
 
-// VSSWriterDetails reports the observed base metadata interface only.
+// VSSWriterDetails reports base and available extended metadata.
 type VSSWriterDetails struct {
 	RestoreMethod uint32 `json:"restore_method"`
 	RestoreService string `json:"restore_service,omitempty"`
@@ -101,6 +101,7 @@ type VSSWriterDetails struct {
 	AlternateMappings []VSSFileSet `json:"alternate_mappings"`
 	Components []VSSComponentObservation `json:"components"`
 	SnapshotExclusionsState string `json:"snapshot_exclusions_state"`
+	SnapshotExclusions []VSSFileSet `json:"snapshot_exclusions"`
 	DependencyResolutionState string `json:"dependency_resolution_state"`
 }
 
@@ -213,7 +214,7 @@ func readVSSFileSet(parent *vssInterface, slot int, index uint32, kind string, l
 		return out, err
 	}
 	// Alternate locations do not apply to writer-wide exclusions.
-	if kind != "exclude" {
+	if kind != "exclude" && kind != "snapshot_exclude" {
 		out.AlternateLocation, err = getVSSBSTR(file, vssFileAlternate, "GetAlternateLocation", length, free, budget, false)
 		if err != nil {
 			return out, err
@@ -221,7 +222,7 @@ func readVSSFileSet(parent *vssInterface, slot int, index uint32, kind string, l
 	}
 	// A backup-type mask describes backup file sets, not exclusions or
 	// restore-only location mappings. Do not manufacture a zero mask.
-	if kind != "exclude" && kind != "restore_mapping" {
+	if kind != "exclude" && kind != "snapshot_exclude" && kind != "restore_mapping" {
 		var mask uint32
 		hr, _, _ = syscall.SyscallN(file.vtable[vssFileMask], uintptr(unsafe.Pointer(file)), uintptr(unsafe.Pointer(&mask)))
 		if err := vssOK("GetBackupTypeMask", hr); err != nil {
@@ -407,6 +408,10 @@ func readVSSDetails(metadata *vssInterface, writer VSSWriterObservation, length,
 			return out, fmt.Errorf("component %d: %w", n, err)
 		}
 		out.Components = append(out.Components, c)
+	}
+	out.SnapshotExclusions, out.SnapshotExclusionsState, err = readVSSSnapshotExclusions(metadata, length, free, budget)
+	if err != nil {
+		return out, err
 	}
 	return out, nil
 }

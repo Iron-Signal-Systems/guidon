@@ -32,6 +32,7 @@ func TestADScopeCandidateSelectedRootsAndEvidence(t *testing.T) {
 	id := ad.Identity{Hostname: "dc", DomainGUID: "domain", DomainDNS: "example.test", ForestDNS: "example.test", OSBuild: 14393}
 	writer := func(class, instance, path string) ad.VSSWriterObservation {
 		return ad.VSSWriterObservation{WriterID: class, InstanceID: instance, ComponentCount: 1, Details: &ad.VSSWriterDetails{
+			SnapshotExclusionsState: "snapshot_exclusions_observed",
 			Components: []ad.VSSComponentObservation{{Type: 2, Name: "component", FileSets: []ad.VSSFileSet{{Path: path, Filespec: "*", Recursive: true}}}},
 		}}
 	}
@@ -51,6 +52,7 @@ func TestADScopeCandidateSelectedRootsAndEvidence(t *testing.T) {
 		SYSVOLSubscription: ad.SYSVOLSubscription{Enabled: true, RootPath: "SYSVOL"},
 		Shares: []ad.Share{{Name: "SYSVOL", Path: "SYSVOL"}, {Name: "NETLOGON", Path: "SYSVOL\\scripts"}},
 	}
+	in.Writers[3].Details.SnapshotExclusions = []ad.VSSFileSet{{Kind: "snapshot_exclude", Path: "NTDS", Filespec: "*.tmp"}}
 	calls := map[string]int{}
 	expand := func(s string)(string,error){return s,nil}
 	resolve := func(s string)(string,string,error){calls[s]++;return candidateVolume+s,candidateVolume,nil}
@@ -59,6 +61,7 @@ func TestADScopeCandidateSelectedRootsAndEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(out.SelectedWriters) != 3 || len(out.ConfiguredPaths) != 6 || calls["OS"] != 0 ||
+		len(out.SnapshotExclusionWriters) != 4 || len(out.SnapshotExclusionWriters[3].FileSets) != 1 ||
 		len(out.Blockers) != 0 || out.State != "candidate_only_coverage_unverified" ||
 		out.AuthorizationState != "not_performed" || out.CaptureState != "not_performed" {
 		t.Fatalf("candidate: %+v", out)
@@ -69,6 +72,12 @@ func TestADScopeCandidateSelectedRootsAndEvidence(t *testing.T) {
 	if err != nil || again.EvidenceSHA256 != out.EvidenceSHA256 {
 		t.Fatalf("evidence changed with time: %v", err)
 	}
+	in.Writers[3].Details.SnapshotExclusionsState = "extended_interface_unavailable"
+	blocked, err := buildADRecoveryScopeCandidate(in, meta, expand, resolve)
+	if err != nil || blocked.State != "candidate_blocked" || blocked.SnapshotExclusionState != "one_or_more_writers_not_observed" {
+		t.Fatalf("missing extended metadata not blocked: %+v %v", blocked, err)
+	}
+	in.Writers[3].Details.SnapshotExclusionsState = "snapshot_exclusions_observed"
 	meta.Shares[1].Path = "Other"
 	changed, err := buildADRecoveryScopeCandidate(in, meta, expand, resolve)
 	if err != nil || changed.State != "candidate_blocked" || changed.EvidenceSHA256 == out.EvidenceSHA256 {

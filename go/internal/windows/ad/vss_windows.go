@@ -37,7 +37,7 @@ const (
 
 type vssInterface struct {
 	// The first native field is the vtable pointer. Read only defined slots.
-	vtable *[13]uintptr
+	vtable *[18]uintptr
 }
 
 // VSSWriterObservation reports metadata, not writer health or backup coverage.
