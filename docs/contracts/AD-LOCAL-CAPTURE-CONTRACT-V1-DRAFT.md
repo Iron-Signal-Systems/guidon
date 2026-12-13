@@ -94,3 +94,27 @@ provisioning, required human/MFA assertion validation, native gMSA token
 binding, durable job/nonce/operation/destination replay claims, and
 revalidation before any snapshot side effect. A successful signature check
 cannot substitute for these requirements or for source/destination safety.
+
+## Stable draft scope projection
+
+The consolidated contract now reports a SHA-256 candidate for a versioned
+scope projection. It binds local DC/domain identity and build, selected
+writer class/component metadata, declared file sets, dependencies, exclusions,
+resolved roots, configured paths, observed mounts, junction relationships,
+DNS settings, service role presence, registry-key observations, and optional
+destination/disk layout. Unordered writer declaration lists are sorted;
+exact path spelling and DNS forwarder order are retained. Volatile VSS
+instance IDs, live file inventory, timestamps, free space, runtime SCM state
+and diagnostic text are intentionally not included. They still require
+separate current checks. A changed path, declaration or destination requires
+a different digest. This is not a complete scope of all recovery material.
+
+The internal binding helper compares the job with this projection, a
+supplied reviewed-profile digest and supplied gMSA identity observation.
+It does not itself acquire a native token, establish profile approval,
+verify signatures, perform replay claims, or enable execution. No
+production consumer may treat a match as authorization. The projection
+without an explicit destination is observational only. Exact canonical
+capture scope, all unresolved boundaries, DNS/security coverage, required
+MFA and independently provisioned trust must still be resolved before
+protected execution. No legacy Windows backup path is changed.

@@ -22,6 +22,8 @@ type ADCaptureContract struct {
 	Services ADDirectoryServicesObservation `json:"directory_services"`
 	Destination *ADDestinationObservation `json:"destination,omitempty"`
 	Gates []ADCaptureGate `json:"gates"`
+	ScopeCandidateSHA256 string `json:"scope_candidate_sha256,omitempty"`
+	ScopeCandidateState string `json:"scope_candidate_state"`
 	State string `json:"state"`
 	AuthorizationState string `json:"authorization_state"`
 	CaptureState string `json:"capture_state"`
@@ -70,6 +72,13 @@ func InspectADCaptureContract(target string, minimum uint64) (ADCaptureContract,
 		}
 	}else{
 		out.Gates=append(out.Gates,ADCaptureGate{"destination_observation","not_performed","No destination requested."})
+	}
+	_,out.ScopeCandidateSHA256,err=BuildADCaptureScopeCandidate(out)
+	if err!=nil{
+		out.ScopeCandidateState="scope_candidate_unavailable"
+		out.Gates=append(out.Gates,ADCaptureGate{"stable_scope_candidate","blocked",err.Error()})
+	}else{
+		out.ScopeCandidateState="draft_projection_observed_not_approved"
 	}
 	out.ObservedUTC=time.Now().UTC()
 	return out,nil
