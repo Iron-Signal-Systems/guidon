@@ -278,3 +278,28 @@ their targets with existing selected roots, actual matches and exclusions.
 Do not rerun the full discovery or modify junctions merely to collect this
 evidence. No snapshot, capture, restore or complete recovery acceptance
 was performed.
+
+## DC16 SYSVOL junction inspection
+
+Operator's follow-up on 2026-12-13 confirmed 13 writer file declarations
+and 22 ordinary matches: nine registry files, four NTDS files and nine
+SYSVOL policy files. All three reparse boundaries had tag A0000003
+(mount-point format). The SYSVOL domain alias points to the configured
+domain tree; the staging alias points to the staging/domain tree. The
+DfsrPrivate junction points outside the declared SYSVOL tree to DFSR
+private state in System Volume Information. No registered volume crossing
+was observed. None of the links is permission to traverse the target.
+
+The consolidated preview now reads mount-point descriptors with
+FSCTL_GET_REPARSE_POINT on a no-follow leaf handle, checks the bounded
+UTF-16 name ranges, and distinguishes the substitute name from the print
+name. It correlates the two alias candidates with the observed DFSR
+declaration, configured subscription and domain name. The private-link
+classification recognizes its position only, not the safety or necessity
+of its target. Unknown namespaces, malformed descriptors, and other tags
+remain explicit review requirements. No target is opened by this new
+observer, no existing preview issue is cleared, no raw file contents are
+read, and no links are changed. Native ancestor races remain possible.
+Authoritative reparse metadata, ACLs, directory entries, target identity,
+restore policy and DFSR writer semantics still require validation on the
+coordinated recovery path. No backup is authorized.

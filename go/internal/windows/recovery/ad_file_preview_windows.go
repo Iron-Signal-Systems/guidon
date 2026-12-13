@@ -70,6 +70,7 @@ type ADFilePreview struct {
 	Matches []ADPreviewMatch `json:"matches"`
 	Exclusions []ADPreviewExclusion `json:"exclusions"`
 	Issues []ADPreviewIssue `json:"issues"`
+	Junctions []ADJunctionObservation `json:"junction_observations,omitempty"`
 	Queries int `json:"directory_queries"`
 	EntriesObserved int `json:"entries_observed"`
 	State string `json:"state"`
@@ -250,6 +251,8 @@ func InspectADFilePreview() (ADFilePreview,error) {
 	boundary,err := InspectADRecoveryBoundaries()
 	if err != nil { return ADFilePreview{},err }
 	out,err := buildADFilePreview(boundary,expandSourcePath,resolveSource,readADPreviewDirectory)
+	if err != nil { return ADFilePreview{},err }
+	out.Junctions,err = observeADJunctions(out,readADJunction)
 	if err != nil { return ADFilePreview{},err }
 	out.ObservedUTC = time.Now().UTC()
 	return out,nil
