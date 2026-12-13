@@ -15,7 +15,20 @@ import (
 )
 
 func main() {
-	const usage = "usage: guidon-ad discover|topology|metadata|vss-writers|vss-components|vss-scope|vss-ad-selection|vss-ad-plan|vss-ad-boundaries|vss-ad-files|ad-services|ad-capture-contract|ad-metadata-preview"
+	const usage = "usage: guidon-ad discover|topology|metadata|vss-writers|vss-components|vss-scope|vss-ad-selection|vss-ad-plan|vss-ad-boundaries|vss-ad-files|ad-services|ad-capture-contract|ad-scope-digests|ad-metadata-preview"
+	if len(os.Args)>1 && os.Args[1]=="ad-scope-digests" {
+		if len(os.Args)!=3{fmt.Fprintln(os.Stderr,"usage: guidon-ad ad-scope-digests <reviewed contract JSON>");os.Exit(2)}
+		info,err:=os.Stat(os.Args[2])
+		if err!=nil||info.Size()>32<<20{fmt.Fprintln(os.Stderr,"contract missing or exceeds diagnostic size limit");os.Exit(1)}
+		b,err:=os.ReadFile(os.Args[2])
+		if err!=nil{fmt.Fprintln(os.Stderr,err);os.Exit(1)}
+		var c recovery.ADCaptureContract
+		if err:=json.Unmarshal(b,&c);err!=nil{fmt.Fprintln(os.Stderr,err);os.Exit(1)}
+		d,err:=recovery.InspectADScopeDigests(c)
+		if err!=nil||d.ScopeSHA256!=c.ScopeCandidateSHA256{fmt.Fprintln(os.Stderr,"reviewed contract scope digest mismatch");os.Exit(1)}
+		if err:=json.NewEncoder(os.Stdout).Encode(d);err!=nil{fmt.Fprintln(os.Stderr,err);os.Exit(1)}
+		return
+	}
 	if len(os.Args)>1 && os.Args[1]=="ad-capture-contract" {
 		f:=flag.NewFlagSet("ad-capture-contract",flag.ContinueOnError)
 		target:=f.String("target","","optional fresh local destination drive")
