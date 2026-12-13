@@ -15,7 +15,7 @@ func testADReplayRecord(t *testing.T)adReplayRecord{
 	t.Helper()
 	now:=time.Date(2026,12,13,15,0,0,0,time.UTC)
 	p:=ADCaptureJob{JobID:"019b0000-0000-7000-8000-000000000001",OperationID:"019b0000-0000-7000-8000-000000000002",
-		Nonce:strings.Repeat("ab",32),Operation:adCaptureOperation,ScopeSHA256:digest([]byte("scope")),ProfileSHA256:digest([]byte("profile")),
+		Nonce:strings.Repeat("ab",32),Operation:adCaptureOperation,Profile:adCaptureProfile,ScopeSHA256:digest([]byte("scope")),ProfileSHA256:digest([]byte("profile")),
 		DestinationDiskID:"11111111-1111-4111-8111-111111111111",DestinationVolumeGUID:`\\?\Volume{01234567-89ab-cdef-0123-456789abcdef}\`,
 		WorkerSID:"S-1-5-21-1-2-3-1001",IssuedAt:"2026-12-13T14:00:00Z",ExpiresAt:"2026-12-13T16:00:00Z"}
 	j:=digest([]byte("job"))
