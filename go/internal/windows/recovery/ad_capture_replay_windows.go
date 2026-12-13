@@ -59,23 +59,29 @@ func closeADReplayParents(parents map[string]syscall.Handle)error{
 
 // inspectADReplayParents is read-only. It requires external serialization
 // against writers; it is not an atomic registry transaction.
-func inspectADReplayParents(parents map[string]syscall.Handle,sid string)(int,error){
+func readADReplayParents(parents map[string]syscall.Handle)(map[adReplayKey][]byte,error){
 	records:=make(map[adReplayKey][]byte)
 	for _,name:=range adReplayParents{
 		parent,ok:=parents[name]
-		if !ok{return 0,fmt.Errorf("missing AD replay namespace")}
+		if !ok{return nil,fmt.Errorf("missing AD replay namespace")}
 		names,err:=stateNames(parent,maxStateKeys)
-		if err!=nil{return 0,err}
+		if err!=nil{return nil,err}
 		for _,child:=range names{
 			k,err:=openStateChild(parent,child)
-			if err!=nil{return 0,err}
+			if err!=nil{return nil,err}
 			raw,re:=stateRecordBytes(k)
 			_,ne:=stateNames(k,0)
 			ce:=syscall.RegCloseKey(k)
-			if err:=errors.Join(re,ne,ce);err!=nil{return 0,err}
+			if err:=errors.Join(re,ne,ce);err!=nil{return nil,err}
 			records[adReplayKey{name,child}]=raw
 		}
 	}
+	return records,nil
+}
+
+func inspectADReplayParents(parents map[string]syscall.Handle,sid string)(int,error){
+	records,err:=readADReplayParents(parents)
+	if err!=nil{return 0,err}
 	return reconcileADReplayClaims(records,sid)
 }
 

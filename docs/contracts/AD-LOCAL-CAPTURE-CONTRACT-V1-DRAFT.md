@@ -149,3 +149,27 @@ necessary. AD claims alone cannot prevent legacy full-system capture,
 external backup products or storage administrators from accessing a disk.
 A shared ownership boundary and cross-profile conflict validation must be
 established before native capture. No claims have been created on DC16.
+
+## Worker-side admission observation
+
+The internal AD worker admission routine consumes exact request and approval
+artifacts in memory, independently observes the native gMSA service token,
+loads both pinned AD authority keys from protected registry state and
+requires a protected ReviewedProfileSHA256 value (71-byte binary digest).
+It checks both signatures, the live scope projection and worker binding,
+scope/service blockers, the legacy operation and disk claim inventory,
+current Windows Server Backup ownership, and the reconciled AD five-key
+claim inventory. Trust/profile identity and signatures/lifetimes are
+rechecked after discovery. No signed artifacts are written to disk or
+registry. The result explicitly remains authorization not_established,
+ownership no_conflict_observed_not_exclusive, capture not_performed.
+
+Both namespaces must be provisioned and readable for this coexistence lab
+profile. Absence of legacy state does not imply safety. Standalone fresh
+installation policy, actual provisioning, authenticated artifact ingress,
+human/MFA validation, shared exclusive execution ownership, child ACL
+review, complete source/storage safety and capture lifecycle are still
+required. This is read-only conflict detection, not mutual exclusion;
+there is a check-to-use race until shared serialization is implemented.
+No worker CLI or service entrypoint invokes the routine. The legacy
+capture path is unchanged.
