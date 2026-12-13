@@ -131,21 +131,32 @@ func receiveADCandidate() (out []byte,err error){
 	}
 }
 
+// Report only a fixed stage identifier and an optional native numeric error.
+// Never serialize arbitrary error text, input bytes, or private material.
+func adCandidateStageError(stage string,err error)error{
+	var native syscall.Errno
+	message:="AD_CANDIDATE_STAGE_FAILED stage="+stage
+	if errors.As(err,&native){message+=fmt.Sprintf(" win32=%d",uint32(native))}
+	return errors.Join(err,adCandidateEvent(1,message))
+}
+
 func executeADCandidate()error{
 	b,err:=receiveADCandidate()
-	if err!=nil{return err}
+	if err!=nil{return adCandidateStageError("pipe_receive",err)}
 	defer clear(b)
 	req,err:=decodeADIngress(b)
-	if err!=nil{return err}
+	if err!=nil{return adCandidateStageError("frame_decode",err)}
 	defer req.close()
 	out,err:=recovery.RunADNativeCandidate(adCandidateSID,req.job,req.jobSig,req.approval,req.approvalSig,req.private,req.signatureID,adCandidateMax,adCandidateObjectMax)
 	// Only bounded state, counts and digests, not underlying native error
 	// text or source objects, are included in the normal event.
 	raw,e:=json.Marshal(out)
-	if e!=nil{return errors.Join(err,e)}
+	if e!=nil{return adCandidateStageError("result_encode",errors.Join(err,e))}
 	kind:=uintptr(4)
 	if err!=nil{kind=1}
-	return errors.Join(err,adCandidateEvent(kind,string(raw)))
+	if e:=adCandidateEvent(kind,string(raw));e!=nil{return adCandidateStageError("result_event",errors.Join(err,e))}
+	if err!=nil{return adCandidateStageError("native_candidate",err)}
+	return nil
 }
 
 // Confirm the pipe server PID belongs to the fixed SCM service and the
@@ -207,6 +218,11 @@ func submitADCandidate(args []string)error{
 	var written uint32
 	if err:=syscall.WriteFile(pipe,b,&written,nil);err!=nil{return err}
 	if written!=uint32(len(b)){return fmt.Errorf("short AD ingress message write")}
+	// A successful buffered write does not prove that the server read it.
+	// Keep the client connected until the server consumes the message.
+	// The server has a bounded receive deadline; this client is launched
+	// under the operator's submission process deadline.
+	if err:=syscall.FlushFileBuffers(pipe);err!=nil{return fmt.Errorf("AD ingress delivery flush: %w",err)}
 	fmt.Println("AD_CANDIDATE_SUBMITTED_RESULT_NOT_ESTABLISHED")
 	return nil
 }
