@@ -479,3 +479,33 @@ publication loop also now aggregates held-file close errors into the
 outer result rather than a shadowed loop-local error.
 
 Reference: https://learn.microsoft.com/windows/win32/api/fileapi/nf-fileapi-flushfilebuffers
+
+## Snapshot inventory-to-package accounting
+
+The shared scanner now retains exact declaration indices for reparse
+leaves as well as files and visited directories. Snapshot junction
+observations use the checked shadow parent and no-follow leaf reader.
+The initial capture candidate supports only the observed standard SYSVOL
+domain/staging junction relationships and DFSR private link, as reparse
+objects under the recursive DFSR wildcard declaration. The private
+target is never opened or treated as covered. Its recovery semantics
+remain a review item. Unknown junctions, unresolved exclusions, alternate
+sources, registered mount crossings, incomplete enumeration and ambiguous
+object ownership block this capture plan.
+
+A deterministic plan deduplicates exact original paths while preserving
+all declaration ownership, ordinary directories and reparse leaves.
+Case variants, missing declaration coverage, missing enumerated parents
+and conflicting types are rejected. The package adapter streams each
+planned object once, matches all filesystem manifest entries against
+the plan, and adds the original snapshot inventory as an encrypted
+logical metadata entry. It poisons the package on failure. No plaintext
+spool, target traversal or live path fallback is added.
+
+This accounts for observed inventory, not complete directory-service
+recovery. Native exclusion semantics, DFSR private-state coverage,
+writer XML/requester XML, actual VSS session binding, SACL access,
+directory-service data and supported restoration are still required.
+No executable invokes capture. Tests use synthetic inventories and
+exercise duplicate ownership, missing/extra manifest entries and
+refusal paths; native SYSVOL junction capture remains untested.

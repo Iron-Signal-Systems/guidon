@@ -112,7 +112,7 @@ func (w *adPackageWriter)add(kind,source string,produce func(io.Writer)(adManife
 
 func (w *adPackageWriter)addMetadata(kind,source string,content []byte)error{
 	return w.add(kind,source,func(dst io.Writer)(adManifestEntry,error){
-		if kind!="requester_xml"&&kind!="writer_xml"&&kind!="directory_services"{
+		if kind!="requester_xml"&&kind!="writer_xml"&&kind!="directory_services"&&kind!="snapshot_inventory"{
 			return adManifestEntry{},fmt.Errorf("invalid logical AD metadata kind")
 		}
 		if len(content)==0||len(content)>adManifestMaxBytes{return adManifestEntry{},fmt.Errorf("invalid AD metadata size")}

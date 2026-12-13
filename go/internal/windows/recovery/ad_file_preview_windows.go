@@ -51,6 +51,13 @@ type ADPreviewDirectory struct {
 	Path string `json:"path"`
 }
 
+// ADPreviewReparse retains exact enumeration ownership without following a link.
+type ADPreviewReparse struct {
+	DeclarationIndex int `json:"declaration_index"`
+	Path string `json:"path"`
+	Tag uint32 `json:"tag"`
+}
+
 // ADPreviewExclusion preserves writer-wide and snapshot-level declarations
 // separately. Neither kind is an instruction to delete anything.
 type ADPreviewExclusion struct {
@@ -76,6 +83,7 @@ type ADFilePreview struct {
 	Boundary ADRecoveryBoundaryObservation `json:"boundary"`
 	Matches []ADPreviewMatch `json:"matches"`
 	Directories []ADPreviewDirectory `json:"directories"`
+	ReparseObjects []ADPreviewReparse `json:"reparse_objects,omitempty"`
 	Exclusions []ADPreviewExclusion `json:"exclusions"`
 	Issues []ADPreviewIssue `json:"issues"`
 	Junctions []ADJunctionObservation `json:"junction_observations,omitempty"`
@@ -168,6 +176,8 @@ func (s *adPreviewScan) walk(dir string, spec string, recursive bool, depth int,
 		if e.reparse() {
 			// Also record non-directory reparse points, including cloud files.
 			if !recursive || !e.directory() {
+				if len(out.ReparseObjects)>=adPreviewMaxMatches{return fmt.Errorf("reparse object limit exceeded")}
+				out.ReparseObjects=append(out.ReparseObjects,ADPreviewReparse{index,path,e.ReparseTag})
 				out.Issues = append(out.Issues, ADPreviewIssue{path,"matched_reparse_point_not_traversed",e.ReparseTag})
 			}
 			continue
@@ -183,6 +193,8 @@ func (s *adPreviewScan) walk(dir string, spec string, recursive bool, depth int,
 		if !e.directory() { continue }
 		child := adJoinNative(dir,e.Name)
 		if e.reparse() {
+			if len(out.ReparseObjects)>=adPreviewMaxMatches{return fmt.Errorf("reparse object limit exceeded")}
+			out.ReparseObjects=append(out.ReparseObjects,ADPreviewReparse{index,child,e.ReparseTag})
 			out.Issues = append(out.Issues, ADPreviewIssue{child,"recursive_reparse_boundary_not_traversed",e.ReparseTag})
 			continue
 		}

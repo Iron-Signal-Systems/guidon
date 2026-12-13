@@ -79,6 +79,11 @@ func decodeADJunction(b []byte) (adJunctionNames,error) {
 // https://learn.microsoft.com/windows/win32/api/winioctl/ni-winioctl-fsctl_get_reparse_point
 func readADJunction(path string)(out adJunctionNames,err error){
 	if _,err:=guidRoot(path);err!=nil{return out,err}
+	return readADJunctionAtPath(path)
+}
+
+// Internal leaf reader, also used by the verified shadow path adapter.
+func readADJunctionAtPath(path string)(out adJunctionNames,err error){
 	p,err:=syscall.UTF16PtrFromString(path)
 	if err!=nil{return out,err}
 	handle,err:=syscall.CreateFile(p,0,syscall.FILE_SHARE_READ|syscall.FILE_SHARE_WRITE,nil,syscall.OPEN_EXISTING,syscall.FILE_FLAG_BACKUP_SEMANTICS|0x00200000,0)

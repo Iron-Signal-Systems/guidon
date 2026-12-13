@@ -29,6 +29,7 @@ type adShadowReader struct {
 	checked map[string]bool
 	checkDirectory func(string)error
 	readDirectory func(string,string,int)([]adPreviewEntry,error)
+	readJunction func(string)(adJunctionNames,error)
 }
 
 func validADShadowDevicePath(s string)bool{
@@ -44,7 +45,7 @@ func validADShadowDevicePath(s string)bool{
 // requester independently verifies native properties and writer health.
 func newADShadowReader(sources []adShadowSource,check func(string)error,read func(string,string,int)([]adPreviewEntry,error))(*adShadowReader,error){
 	if len(sources)==0||len(sources)>64||check==nil||read==nil{return nil,fmt.Errorf("invalid shadow source reader inputs")}
-	r:=&adShadowReader{sources:map[string]adShadowSource{},checked:map[string]bool{},checkDirectory:check,readDirectory:read}
+	r:=&adShadowReader{sources:map[string]adShadowSource{},checked:map[string]bool{},checkDirectory:check,readDirectory:read,readJunction:readADJunctionAtPath}
 	devices,ids:=map[string]bool{},map[string]bool{}
 	set:=sources[0].SetID
 	if !nonzeroUUID(set,false){return nil,fmt.Errorf("invalid snapshot set ID")}
@@ -187,6 +188,9 @@ func inventoryADSnapshot(boundary ADRecoveryBoundaryObservation,exclusions []ADP
 		Exclusions:append([]ADPreviewExclusion{},exclusions...),Issues:[]ADPreviewIssue{},
 		State:"live_file_preview_observed",CoverageState:"not_established",CaptureState:"not_performed"}
 	scanADDeclaredSets(&p,roots,newADPreviewScan(r.directory))
+	var err error
+	p.Junctions,err=observeADJunctions(p,r.junction)
+	if err!=nil{return out,err}
 	state:="snapshot_inventory_observed_coverage_unverified"
 	if p.State!="live_file_preview_observed"{state="snapshot_inventory_review_required"}
 	p.State=state
@@ -199,4 +203,13 @@ type adExclusionIdentity struct{Writer,Instance,Kind,Set string}
 func adExclusionKey(writer,instance,kind string,s ad.VSSFileSet)(adExclusionIdentity,error){
 	b,err:=json.Marshal(s)
 	return adExclusionIdentity{writer,instance,kind,string(b)},err
+}
+
+func (r *adShadowReader) junction(original string)(adJunctionNames,error){
+	root,parts,err:=r.path(original)
+	if err!=nil{return adJunctionNames{},err}
+	if len(parts)==0||r.readJunction==nil{return adJunctionNames{},fmt.Errorf("invalid shadow junction source")}
+	parent,err:=r.checkedDirectoryPath(root,parts[:len(parts)-1])
+	if err!=nil{return adJunctionNames{},err}
+	return r.readJunction(adJoinNative(parent,parts[len(parts)-1]))
 }
