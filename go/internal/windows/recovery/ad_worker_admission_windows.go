@@ -162,6 +162,9 @@ func inspectADWorkerAdmissionLocked(worker WorkerIdentity,job,jobSig,approval,ap
 	stage="replay_record"
 	record,err:=newADReplayRecord(e,time.Now().UTC())
 	if err!=nil{return out,err}
+	// Only native reservation uses v2. The read-only legacy admission
+	// probe retains its conservative first-operation behavior.
+	if reserve!=nil{record.Schema=adReplaySchemaV2}
 	stage="replay_unused"
 	count,err:=inspectADReplayUnused(record)
 	if err!=nil{return out,err}
