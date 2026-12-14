@@ -86,6 +86,14 @@ func TestADReviewedLiveCapturePlan(t *testing.T){
 	_,scope,err:=BuildADCaptureScopeCandidate(c)
 	if err!=nil||scope!=c.ScopeCandidateSHA256||scope!=os.Getenv("GUIDON_AD_REVIEWED_SCOPE_SHA256"){t.Fatal("reviewed contract scope mismatch")}
 	p:=c.Preview
+	// Re-evaluate the reviewed match list using the corrected production
+	// exclusion rules. The recorded DC16 writer exclusions are disjoint
+	// from the selected file parents. If matching actually needs a native
+	// directory query, this offline test must stop rather than guess.
+	if err:=evaluateADPreviewExclusions(&p,newADPreviewScan(func(string,string,int)([]adPreviewEntry,error){
+		t.Fatal("offline replay requires a native exclusion query")
+		return nil,nil
+	}));err!=nil{t.Fatal(err)}
 	// Report declaration accounting before invoking the unchanged planner.
 	// Only indices and counts are emitted; no source paths or ACLs.
 	for i:=range p.Boundary.Candidate.DeclaredSets{
