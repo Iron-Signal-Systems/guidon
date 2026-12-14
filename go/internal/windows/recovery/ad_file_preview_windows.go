@@ -213,10 +213,15 @@ func splitADNativeFile(path string) (dir, name string, err error) {
 	return dir, name, validateADEntryName(name)
 }
 
-// evaluateADPreviewExclusions checks only candidate file parent directories,
-// not the entire tree of an unrelated exclusion. Native filename matching is
-// reused, including Windows wildcard behavior. Snapshot exclusions are
-// global potential conflicts; ordinary exclusions are scoped to their writer.
+// evaluateADPreviewExclusions checks requester-side backup exclusions only.
+// IVssCreateWriterMetadata::AddExcludeFiles applies to the declaring writer.
+// AddExcludeFilesFromSnapshot instead requests provider-side removal during
+// snapshot creation. Preserve those declarations as evidence, but do not
+// reinterpret them as requester-side backup exclusions. The authoritative
+// capture list is enumerated after DoSnapshotSet, never from the live preview.
+// https://learn.microsoft.com/windows/win32/vss/generating-a-backup-set
+// https://learn.microsoft.com/windows/win32/api/vswriter/nf-vswriter-ivsscreatewritermetadataex-addexcludefilesfromsnapshot
+// Unresolved applicable writer exclusions and actual matches remain held.
 func evaluateADPreviewExclusions(out *ADFilePreview, scan *adPreviewScan) error {
 	checks := 0
 	for i := range out.Matches {
@@ -227,6 +232,7 @@ func evaluateADPreviewExclusions(out *ADFilePreview, scan *adPreviewScan) error 
 		d := out.Boundary.Candidate.DeclaredSets[m.DeclarationIndex]
 		dir,name,err := splitADNativeFile(m.Path)
 		if err != nil { return err }
+		m.ExclusionIndices = nil // recompute; do not retain stale observations
 		m.ExclusionState = "no_observed_exclusion_match"
 		if out.Boundary.Candidate.SnapshotExclusionState != "observed_writers_enumerated_matching_unverified" {
 			m.ExclusionState = "exclusion_review_required"
@@ -236,7 +242,16 @@ func evaluateADPreviewExclusions(out *ADFilePreview, scan *adPreviewScan) error 
 			if checks > adPreviewMaxExclusionChecks || time.Now().After(scan.deadline) {
 				return fmt.Errorf("AD preview exclusion evaluation budget exhausted")
 			}
-			if x.Kind == "writer_exclude" && !strings.EqualFold(x.InstanceID,d.InstanceID) { continue }
+			switch x.Kind {
+			case "snapshot_exclude":
+				// Snapshot optimizer metadata is retained in out.Exclusions and
+				// the signed scope. It is not an instruction to the requester.
+				continue
+			case "writer_exclude":
+				if !strings.EqualFold(x.InstanceID,d.InstanceID) { continue }
+			default:
+				return fmt.Errorf("unknown AD exclusion kind")
+			}
 			if x.Root.State != "root_volume_observed" {
 				m.ExclusionState = "exclusion_review_required"
 				continue
