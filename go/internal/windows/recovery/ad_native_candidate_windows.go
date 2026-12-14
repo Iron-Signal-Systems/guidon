@@ -101,7 +101,11 @@ func RunADNativeCandidate(expectedSID string,job,jobSig,approval,approvalSig []b
 			if err!=nil{return err}
 			out.FailureStage="shadow_capture"
 			plan,err:=captureADSessionPackage(p.writer,s.contract,maps,docs,maxObjectBytes)
-			if err!=nil{return err}
+			if err!=nil{
+				var stage *adShadowStageError
+				if errors.As(err,&stage){out.FailureStage=stage.stage}
+				return err
+			}
 			out.FailureStage="coverage_assessment"
 			out.Coverage,err=assessADCapturedComponents(s.contract.Preview.Boundary.Candidate,plan,p.writer.manifest.Entries)
 			if err!=nil{return err}
