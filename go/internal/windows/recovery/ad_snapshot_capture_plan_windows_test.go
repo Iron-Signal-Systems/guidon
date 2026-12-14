@@ -6,6 +6,9 @@ package recovery
 
 import (
 	"testing"
+	"encoding/json"
+	"io"
+	"os"
 	"github.com/Iron-Signal-Systems/guidon/go/internal/windows/ad"
 )
 
@@ -62,4 +65,39 @@ func TestADSnapshotPlanRefusal(t *testing.T){
 		mutate(&i)
 		if _,err:=buildADSnapshotCapturePlan(i);err==nil{t.Fatal("incomplete or ambiguous inventory accepted")}
 	}
+}
+
+// Replay the production planner using an already reviewed live preview.
+// This is deliberately a test-only adapter: live observations must never
+// satisfy the production snapshot inventory or publication gates. It
+// opens only the supplied JSON file, not any declared filesystem object.
+func TestADReviewedLiveCapturePlan(t *testing.T){
+	path:=os.Getenv("GUIDON_AD_REVIEWED_CONTRACT")
+	if path==""{t.Skip("explicit reviewed contract required")}
+	f,err:=os.Open(path)
+	if err!=nil{t.Fatal(err)}
+	defer f.Close()
+	const limit=32<<20
+	raw,err:=io.ReadAll(io.LimitReader(f,limit+1))
+	if err!=nil||len(raw)==0||len(raw)>limit{t.Fatal("reviewed contract read or size failure")}
+	if digest(raw)!=os.Getenv("GUIDON_AD_REVIEWED_CONTRACT_SHA256"){t.Fatal("reviewed contract byte digest mismatch")}
+	var c ADCaptureContract
+	if err:=json.Unmarshal(raw,&c);err!=nil{t.Fatal(err)}
+	_,scope,err:=BuildADCaptureScopeCandidate(c)
+	if err!=nil||scope!=c.ScopeCandidateSHA256||scope!=os.Getenv("GUIDON_AD_REVIEWED_SCOPE_SHA256"){t.Fatal("reviewed contract scope mismatch")}
+	p:=c.Preview
+	// Report declaration accounting before invoking the unchanged planner.
+	// Only indices and counts are emitted; no source paths or ACLs.
+	for i:=range p.Boundary.Candidate.DeclaredSets{
+		var dirs,files,links,excluded int
+		for _,d:=range p.Directories{if d.DeclarationIndex==i{dirs++}}
+		for _,f:=range p.Matches{if f.DeclarationIndex==i{files++;if f.ExclusionState!="no_observed_exclusion_match"{excluded++}}}
+		for _,r:=range p.ReparseObjects{if r.DeclarationIndex==i{links++}}
+		t.Logf("DECLARATION index=%d directories=%d files=%d links=%d exclusion_review=%d",i,dirs,files,links,excluded)
+	}
+	t.Logf("PREVIEW_STATE=%s BOUNDARY_STATE=%s ISSUES=%d JUNCTIONS=%d",p.State,p.Boundary.State,len(p.Issues),len(p.Junctions))
+	if p.State=="live_file_preview_observed"{p.State="snapshot_inventory_observed_coverage_unverified"}else if p.State=="live_file_preview_review_required"{p.State="snapshot_inventory_review_required"}else{t.Fatal("unexpected reviewed preview state")}
+	plan,err:=buildADSnapshotCapturePlan(ADSnapshotInventory{Preview:p,State:p.State,CoverageState:"not_established",CaptureState:"not_performed"})
+	if err!=nil{t.Fatalf("REVIEWED_LIVE_PLAN_REJECTED: %v",err)}
+	t.Logf("REVIEWED_LIVE_PLAN_PASS objects=%d review_items=%d",len(plan.Objects),len(plan.Review))
 }
