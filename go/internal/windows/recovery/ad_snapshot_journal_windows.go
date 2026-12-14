@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"sort"
 	"strings"
 	"syscall"
@@ -219,6 +220,130 @@ func validateADClosedHistory(records map[adReplayKey][]byte,journals,resolutions
 		}
 		if _,err:=decodeADHistoryResolution(resolutions[r.OperationID],claim,jraw,r,j,now);err!=nil{return err}
 		if err:=snapshotAbsent(j);err!=nil{return fmt.Errorf("AD historical snapshot absence not established: %w",err)}
+	}
+	return nil
+}
+
+// Reconciliation records have their own administrator-owned read-only
+// namespace. The worker may neither create nor edit terminal decisions.
+// Each child uses the same protected owner/DACL as the parent.
+const adHistoryResolutionRegistry=adCaptureStateRegistry+`\Resolutions`
+
+func readADJournalHistory(sid string)(map[string][]byte,error){
+	parent,err:=openADSnapshotJournals(sid,syscall.KEY_QUERY_VALUE|syscall.KEY_ENUMERATE_SUB_KEYS)
+	if err!=nil{return nil,err}
+	defer syscall.RegCloseKey(parent)
+	names,err:=stateNames(parent,maxStateKeys)
+	if err!=nil{return nil,err}
+	out:=map[string][]byte{}
+	for _,name:=range names{
+		if !nonzeroUUID(name,true){return nil,fmt.Errorf("invalid AD journal key")}
+		child,err:=openStateChild(parent,name)
+		if err!=nil{return nil,err}
+		raw,re:=stateRecordBytes(child)
+		_,ne:=stateNames(child,0)
+		if err:=errors.Join(re,ne,syscall.RegCloseKey(child));err!=nil{return nil,err}
+		out[name]=raw
+	}
+	return out,nil
+}
+
+func readADHistoryResolutions(sid string)(map[string][]byte,error){
+	out:=map[string][]byte{}
+	parent,err:=openProtectedRegistry(adHistoryResolutionRegistry,trustSDDL(sid),syscall.KEY_QUERY_VALUE|syscall.KEY_ENUMERATE_SUB_KEYS)
+	// Existing installations predate this optional namespace. Absence
+	// represents zero resolutions, NEVER a closed historical operation.
+	if errors.Is(err,syscall.ERROR_FILE_NOT_FOUND)||errors.Is(err,syscall.ERROR_PATH_NOT_FOUND){return out,nil}
+	if err!=nil{return nil,err}
+	defer syscall.RegCloseKey(parent)
+	names,err:=stateNames(parent,maxStateKeys)
+	if err!=nil{return nil,err}
+	for _,name:=range names{
+		if !nonzeroUUID(name,true){return nil,fmt.Errorf("invalid AD resolution key")}
+		child,err:=openProtectedRegistry(adHistoryResolutionRegistry+`\`+name,trustSDDL(sid),syscall.KEY_QUERY_VALUE|syscall.KEY_ENUMERATE_SUB_KEYS)
+		if err!=nil{return nil,err}
+		raw,re:=stateRecordBytes(child)
+		_,ne:=stateNames(child,0)
+		if err:=errors.Join(re,ne,syscall.RegCloseKey(child));err!=nil{return nil,err}
+		out[name]=raw
+	}
+	return out,nil
+}
+
+// Verified operation history is held in memory for the lifetime of the
+// shared mutex. Only this native adapter can derive the destination list.
+// The new operation is deliberately absent from the list.
+type adClosedHistory struct{
+	records map[adReplayKey][]byte
+	operations []adReplayRecord
+}
+
+func inspectADClosedHistory(sid string)(out adClosedHistory,err error){
+	parents,err:=openADReplayParents(sid,syscall.KEY_ENUMERATE_SUB_KEYS|syscall.KEY_QUERY_VALUE)
+	if err!=nil{return out,err}
+	defer func(){err=errors.Join(err,closeADReplayParents(parents))}()
+	records,err:=readADReplayParents(parents)
+	if err!=nil{return out,err}
+	journals,err:=readADJournalHistory(sid)
+	if err!=nil{return out,err}
+	resolutions,err:=readADHistoryResolutions(sid)
+	if err!=nil{return out,err}
+	if err:=validateADClosedHistory(records,journals,resolutions,sid,time.Now().UTC(),func(j adSnapshotJournal)error{
+		ids:=make([]ad.ADCopySnapshot,0,len(j.Members))
+		for _,m:=range j.Members{ids=append(ids,ad.ADCopySnapshot{VolumeGUID:m.VolumeGUID,SetID:j.SetID,SnapshotID:m.SnapshotID})}
+		return ad.VerifyADHistoricalSnapshotAbsence(ids)
+	});err!=nil{return out,err}
+	out.records=records
+	for key,raw:=range records{
+		if key.Parent!="Operations"{continue}
+		r,err:=decodeADReplayRecord(raw)
+		if err!=nil{return adClosedHistory{},err}
+		out.operations=append(out.operations,r)
+	}
+	return out,nil
+}
+
+// Only the exact preserved, unpublished package directories associated
+// with reconciled operations on this disk AND volume are allowed. Never
+// follow a reparse point or overwrite an earlier operation. A complete
+// or partially published candidate requires a different terminal review.
+func (h adClosedHistory)checkDestination(root,disk,volume string)error{
+	want:=map[string]bool{}
+	for _,r:=range h.operations{
+		if r.DestinationDiskID==disk&&r.DestinationVolumeGUID!=volume{return fmt.Errorf("historical destination volume identity changed")}
+		if r.DestinationVolumeGUID==volume&&r.DestinationDiskID!=disk{return fmt.Errorf("historical destination disk identity changed")}
+		if r.DestinationDiskID==disk{want["Guidon-AD-"+r.OperationID]=true}
+	}
+	if len(want)==0{return requireFresh(root)}
+	entries,err:=os.ReadDir(root)
+	if err!=nil{return err}
+	for _,e:=range entries{
+		if (strings.EqualFold(e.Name(),"System Volume Information")||strings.EqualFold(e.Name(),"$RECYCLE.BIN"))&&e.IsDir()&&e.Type()&os.ModeSymlink==0{continue}
+		if !want[e.Name()]||!e.IsDir()||e.Type()&os.ModeSymlink!=0{return fmt.Errorf("unrecognized AD destination entry")}
+		path:=adJoinNative(root,e.Name())
+		if err:=inspectADUnpublishedHistoryDirectory(path);err!=nil{return err}
+		delete(want,e.Name())
+	}
+	if len(want)!=0{return fmt.Errorf("preserved failed AD candidate directory missing")}
+	return nil
+}
+
+func inspectADUnpublishedHistoryDirectory(path string)(err error){
+	h,err:=openADLocalDirectory(path)
+	if err!=nil{return err}
+	defer func(){err=errors.Join(err,syscall.CloseHandle(h))}()
+	if err:=checkADLocalNames(path,adLocalDataName,adLocalManifestName);err!=nil{return err}
+	for _,name:=range []string{adLocalDataName,adLocalManifestName}{
+		p,err:=syscall.UTF16PtrFromString(adJoinNative(path,name))
+		if err!=nil{return err}
+		f,err:=syscall.CreateFile(p,0x80,syscall.FILE_SHARE_READ,nil,syscall.OPEN_EXISTING,0x00200000,0)
+		if err!=nil{return err}
+		var info syscall.ByHandleFileInformation
+		ie:=syscall.GetFileInformationByHandle(f,&info)
+		ve:=adLocalSameVolume(h,f)
+		ce:=syscall.CloseHandle(f)
+		if err:=errors.Join(ie,ve,ce);err!=nil{return err}
+		if info.FileAttributes&(syscall.FILE_ATTRIBUTE_DIRECTORY|syscall.FILE_ATTRIBUTE_REPARSE_POINT)!=0||info.NumberOfLinks!=1{return fmt.Errorf("invalid historical package member")}
 	}
 	return nil
 }
