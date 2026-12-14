@@ -150,6 +150,10 @@ func observedADSourceGUIDs(c ADRecoveryScopeCandidate,windowsVolume string)([]st
 }
 
 func inspectADDestination(c ADRecoveryScopeCandidate,drive string,minimum uint64)(ADDestinationObservation,error) {
+	return inspectADDestinationWithHistory(c,drive,minimum,adClosedHistory{})
+}
+
+func inspectADDestinationWithHistory(c ADRecoveryScopeCandidate,drive string,minimum uint64,history adClosedHistory)(ADDestinationObservation,error) {
 	var out ADDestinationObservation
 	root,err:=driveRoot(drive)
 	if err!=nil{return out,err}
@@ -169,9 +173,9 @@ func inspectADDestination(c ADRecoveryScopeCandidate,drive string,minimum uint64
 		sources=append(sources,Target{VolumeGUID:v,DiskNumber:n})
 	}
 	if err:=checkSeparate(t,sources);err!=nil{return out,err}
-	if err:=requireFresh(root);err!=nil{return out,err}
 	layout,layouts,err:=inspectCaptureLayouts(t,sources)
 	if err!=nil{return out,err}
+	if err:=history.checkDestination(t.VolumeGUID,layout.DiskID,t.VolumeGUID);err!=nil{return out,err}
 	out=ADDestinationObservation{Target:t,Layout:layout,ObservedSourceVolumes:sources,ObservedSourceLayouts:layouts,
 		MinimumAvailableBytes:minimum,State:"fresh_destination_observed_full_safety_unverified"}
 	return out,nil
