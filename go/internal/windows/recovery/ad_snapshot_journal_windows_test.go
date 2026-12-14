@@ -8,6 +8,8 @@ import (
 	"testing"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/Iron-Signal-Systems/guidon/go/internal/windows/ad"
@@ -104,4 +106,31 @@ func TestADClosedHistoryRetainsDestinationClaims(t *testing.T){
 	delete(journals,old.OperationID)
 	if err:=validateADClosedHistory(records,journals,resolutions,old.WorkerSID,now,absent);err==nil{t.Fatal("missing journal accepted")}
 	if len(records)!=10{t.Fatal("history mutated")}
+}
+
+// The real destination check accepts only the exact historical failed
+// package, not arbitrary content, a publication marker, a missing
+// directory or a different volume. All fixtures are synthetic.
+func TestADClosedHistoryDestinationAllowlist(t *testing.T){
+	r:=testADReplayRecord(t)
+	h:=adClosedHistory{operations:[]adReplayRecord{r}}
+	root:=t.TempDir()
+	p:=filepath.Join(root,"Guidon-AD-"+r.OperationID)
+	check:=func()error{return h.checkDestination(root,r.DestinationDiskID,r.DestinationVolumeGUID)}
+	if err:=check();err==nil{t.Fatal("missing historical package accepted")}
+	if err:=os.Mkdir(p,0700);err!=nil{t.Fatal(err)}
+	for _,name:=range []string{adLocalDataName,adLocalManifestName}{
+		if err:=os.WriteFile(filepath.Join(p,name),nil,0600);err!=nil{t.Fatal(err)}
+	}
+	if err:=check();err!=nil{t.Fatalf("preserved unpublished directory: %v",err)}
+	if err:=h.checkDestination(root,r.DestinationDiskID,candidateVolume);err==nil{t.Fatal("changed volume accepted")}
+	extra:=filepath.Join(root,"unrelated")
+	if err:=os.WriteFile(extra,nil,0600);err!=nil{t.Fatal(err)}
+	if err:=check();err==nil{t.Fatal("unknown destination entry accepted")}
+	if err:=os.Remove(extra);err!=nil{t.Fatal(err)}
+	marker:=filepath.Join(p,adLocalCommitName)
+	if err:=os.WriteFile(marker,nil,0600);err!=nil{t.Fatal(err)}
+	if err:=check();err==nil{t.Fatal("published or partially published package accepted as failed")}
+	if err:=os.Remove(marker);err!=nil{t.Fatal(err)}
+	if err:=check();err!=nil{t.Fatal(err)}
 }
