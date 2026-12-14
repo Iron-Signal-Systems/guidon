@@ -54,7 +54,7 @@ func TestADPreviewNativeMatchesAndExclusions(t *testing.T) {
 		t.Fatalf("preview: %+v %v",out,err)
 	}
 	if out.Matches[0].ExclusionState!="no_observed_exclusion_match" || len(out.Matches[1].ExclusionIndices)!=1 ||
-		out.Matches[1].ExclusionIndices[0]!=0 || len(out.Matches[2].ExclusionIndices)!=1 || out.Matches[2].ExclusionIndices[0]!=1 ||
+		out.Matches[1].ExclusionIndices[0]!=0 || out.Matches[2].ExclusionState!="no_observed_exclusion_match" || len(out.Matches[2].ExclusionIndices)!=0 ||
 		out.CoverageState!="not_established" || out.CaptureState!="not_performed" {
 		t.Fatalf("exclusion evidence: %+v",out.Matches)
 	}
@@ -64,4 +64,27 @@ func TestADPreviewNativeWildcardOnTemporaryDirectory(t *testing.T) {
 	// The native Windows runtime test is restricted to synthetic temporary
 	// files; no directory services or elevated access is required.
 	testADPreviewNativeWildcard(t)
+}
+
+// Regression: optimizer paths may be unresolved or volume-relative, but
+// only a same-writer backup exclusion can block a selected file. Unknown
+// exclusion kinds and unresolved applicable writer exclusions still fail.
+func TestADPreviewExclusionSemantics(t *testing.T){
+	root:=candidateVolume+"Data"
+	p:=ADFilePreview{Boundary:ADRecoveryBoundaryObservation{Candidate:ADRecoveryScopeCandidate{
+		SnapshotExclusionState:"observed_writers_enumerated_matching_unverified",
+		DeclaredSets:[]ADDeclaredFileSet{{InstanceID:"selected"}},
+	}},Matches:[]ADPreviewMatch{{DeclarationIndex:0,Path:root+"\\keep.dit",ExclusionIndices:[]int{99}}},
+	Exclusions:[]ADPreviewExclusion{
+		{Kind:"snapshot_exclude",InstanceID:"optimizer",Root:ADWriterPathObservation{State:"root_unresolved"}},
+		{Kind:"writer_exclude",InstanceID:"other",Root:ADWriterPathObservation{State:"root_unresolved"}},
+	}}
+	scan:=newADPreviewScan(func(string,string,int)([]adPreviewEntry,error){t.Fatal("unrelated exclusion queried");return nil,nil})
+	if err:=evaluateADPreviewExclusions(&p,scan);err!=nil{t.Fatal(err)}
+	if p.Matches[0].ExclusionState!="no_observed_exclusion_match"||len(p.Matches[0].ExclusionIndices)!=0{t.Fatal("unrelated exclusion blocked capture")}
+	p.Exclusions[1].InstanceID="selected"
+	if err:=evaluateADPreviewExclusions(&p,scan);err!=nil{t.Fatal(err)}
+	if p.Matches[0].ExclusionState!="exclusion_review_required"{t.Fatal("unresolved same-writer exclusion accepted")}
+	p.Exclusions[1].Kind="unknown"
+	if err:=evaluateADPreviewExclusions(&p,scan);err==nil{t.Fatal("unknown exclusion kind accepted")}
 }
