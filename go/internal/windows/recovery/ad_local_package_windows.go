@@ -97,6 +97,10 @@ func flushADLocalFile(f *os.File)error{
 // hold the shared mutex, permanent reservation, complete source/boot
 // exclusion and authorized destination ACL/custody. No CLI invokes it.
 func createADLocalPackage(job ADCaptureJob,identity adRecoveryManifest,recipientDER []byte,pin string,limit uint64)(*adLocalPackage,error){
+	return createADLocalPackageWithHistory(job,identity,recipientDER,pin,limit,adClosedHistory{})
+}
+
+func createADLocalPackageWithHistory(job ADCaptureJob,identity adRecoveryManifest,recipientDER []byte,pin string,limit uint64,history adClosedHistory)(*adLocalPackage,error){
 	if identity.OperationID!=job.OperationID||identity.ProfileSHA256!=job.ProfileSHA256||identity.ScopeSHA256!=job.ScopeSHA256{
 		return nil,fmt.Errorf("local package differs from authorized identity")
 	}
@@ -110,7 +114,7 @@ func createADLocalPackage(job ADCaptureJob,identity adRecoveryManifest,recipient
 	if err!=nil{return nil,err}
 	if layout.DiskID!=job.DestinationDiskID{return nil,fmt.Errorf("local destination disk changed")}
 	if err:=validateCapacity(target,job.MinimumAvailableBytes);err!=nil{return nil,err}
-	if err:=requireFresh(g);err!=nil{return nil,err}
+	if err:=history.checkDestination(g,layout.DiskID,g);err!=nil{return nil,err}
 	if err:=verifyADDestinationCustody(g,job.WorkerSID);err!=nil{return nil,err}
 	return createADLocalPackageAt(g,identity,recipientDER,pin,limit)
 }
