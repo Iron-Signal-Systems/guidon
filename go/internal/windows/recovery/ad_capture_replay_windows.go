@@ -5,6 +5,7 @@
 package recovery
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"errors"
 	"fmt"
@@ -90,11 +91,23 @@ func inspectADReplayParents(parents map[string]syscall.Handle,sid string)(int,er
 // with the legacy capture profile before using these permanent claims.
 // Separate AD registry state does not itself exclude legacy WSB or admins.
 func reserveADReplayRecord(r adReplayRecord)(err error){
+	return reserveADReplayRecordWithHistory(r,adClosedHistory{})
+}
+
+// Require the same immutable history reviewed under the shared ownership
+// mutex. A partial or changed claim cannot be used to reserve a new job.
+func reserveADReplayRecordWithHistory(r adReplayRecord,history adClosedHistory)(err error){
 	if err:=r.validate();err!=nil{return err}
 	parents,err:=openADReplayParents(r.WorkerSID,syscall.KEY_CREATE_SUB_KEY|syscall.KEY_QUERY_VALUE|syscall.KEY_ENUMERATE_SUB_KEYS)
 	if err!=nil{return err}
 	defer func(){err=errors.Join(err,closeADReplayParents(parents))}()
-	if _,err:=inspectADReplayParents(parents,r.WorkerSID);err!=nil{return err}
+	records,err:=readADReplayParents(parents)
+	if err!=nil{return err}
+	if _,err:=checkADReplayUnused(r,records);err!=nil{return err}
+	if len(records)!=len(history.records){return fmt.Errorf("AD history changed before reservation")}
+	for k,raw:=range history.records{
+		if !bytes.Equal(records[k],raw){return fmt.Errorf("AD history record changed before reservation")}
+	}
 	if err:=writeADReplayClaims(r,func(key adReplayKey,raw []byte)error{
 		parent,ok:=parents[key.Parent]
 		if !ok{return fmt.Errorf("missing replay parent")}
