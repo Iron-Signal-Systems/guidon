@@ -22,6 +22,7 @@ type adSessionAdmission struct {
 	lock *captureOwnershipLock
 	job,jobSig,approval,approvalSig []byte
 	record adReplayRecord
+	history adClosedHistory
 	evidence ADCaptureSignatureEvidence
 	contract ADCaptureContract
 	packageTrust adPackageTrust
@@ -66,11 +67,18 @@ func openADSessionAdmission(expectedSID string,job,jobSig,approval,approvalSig [
 func (s *adSessionAdmission)reviewAndReserve(inventory ad.VSSInventory)([]string,error){
 	if s==nil||s.lock==nil||!s.lock.owned||s.reserved{return nil,fmt.Errorf("AD capture admission not available")}
 	_,err:=inspectADWorkerAdmissionLocked(s.worker,s.job,s.jobSig,s.approval,s.approvalSig,
-		func(p ADCaptureJob)(ADCaptureContract,error){return inspectADSameSessionContract(inventory,p)},
+		func(p ADCaptureJob)(ADCaptureContract,error){
+			// This is still the original locked COM requester thread,
+			// before any new reservation, PrepareForBackup or snapshot.
+			history,err:=inspectADClosedHistory(s.worker.SID)
+			if err!=nil{return ADCaptureContract{},&adAdmissionStageError{"reconciled_operation_history",err}}
+			s.history=history
+			return inspectADSameSessionContractWithHistory(inventory,p,history)
+		},
 		func(e ADCaptureSignatureEvidence,r adReplayRecord,c ADCaptureContract,count int)(err error){
-			stage:="initial_journal_history"
+			stage:="reconciled_operation_history"
 			defer func(){if err!=nil{err=&adAdmissionStageError{stage,err}}}()
-			if err:=inspectADInitialJournalHistory(s.worker.SID,count);err!=nil{return err}
+			if count!=len(s.history.operations){return fmt.Errorf("AD history changed since review")}
 			stage="reservation_package_trust"
 			packageTrust,err:=loadADPackageTrust(s.worker.SID)
 			if err!=nil{return err}
@@ -106,7 +114,8 @@ func (s *adSessionAdmission)reviewAndReserve(inventory ad.VSSInventory)([]string
 			r,err=newADReplayRecord(current,time.Now().UTC())
 			if err!=nil{return err}
 			stage="durable_replay_claims"
-			if err:=reserveADReplayRecord(r);err!=nil{return err}
+			r.Schema=adReplaySchemaV2
+			if err:=reserveADReplayRecordWithHistory(r,s.history);err!=nil{return err}
 			s.record=r;s.evidence=current;s.contract=c;s.volumes=volumes;s.packageTrust=packageTrust;s.reserved=true
 			return nil
 		})
@@ -119,7 +128,7 @@ func (s *adSessionAdmission)journal(ids []ad.ADCopySnapshot)error{
 	if s==nil||s.lock==nil||!s.lock.owned||!s.reserved||s.journaled{return fmt.Errorf("AD journal reservation unavailable")}
 	j,err:=newADSnapshotJournal(s.record,s.volumes,ids,time.Now().UTC())
 	if err!=nil{return err}
-	if err:=persistADSnapshotJournal(s.record,j);err!=nil{return err}
+	if err:=persistADSnapshotJournalWithHistory(s.record,j,s.history);err!=nil{return err}
 	s.journaled=true
 	return nil
 }
