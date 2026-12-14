@@ -238,3 +238,33 @@ func (r *adCopyRequester) deleteOwnedSnapshot(volume string,id syscall.GUID)erro
 	if found{return fmt.Errorf("owned snapshot remains after deletion")}
 	return nil
 }
+
+// Check exact historical snapshot IDs with a separate read-only requester.
+// The caller is already on the capture coordinator's locked, initialized
+// COM thread. Do not change the active requester's context or select
+// components. VSS_CTX_ALL permits querying live snapshots in any context.
+// Absence is a point-in-time observation, not proof of writer completion.
+// https://learn.microsoft.com/windows/win32/api/vsbackup/nf-vsbackup-ivssbackupcomponents-getsnapshotproperties
+// https://learn.microsoft.com/windows/win32/api/vss/ne-vss-vss_snapshot_context
+func VerifyADHistoricalSnapshotAbsence(ids []ADCopySnapshot)error{
+	if len(ids)==0||len(ids)>64{return fmt.Errorf("invalid historical snapshot member count")}
+	dir,err:=systemDirectory()
+	if err!=nil{return err}
+	create:=syscall.NewLazyDLL(filepath.Join(dir,"vssapi.dll")).NewProc("CreateVssBackupComponentsInternal")
+	if err:=create.Find();err!=nil{return err}
+	q:=&adCopyRequester{}
+	hr,_,_:=create.Call(uintptr(unsafe.Pointer(&q.backup)))
+	if err:=vssOK("Create historical query requester",hr);err!=nil{return err}
+	if q.backup==nil||q.backup.vtable==nil{return fmt.Errorf("null historical query requester")}
+	defer q.backup.release()
+	if err:=vssOK("Initialize historical query",q.call(vssInitializeForBackup,0));err!=nil{return err}
+	if err:=vssOK("Set historical query context",q.call(vssSetContext,0xffffffff));err!=nil{return err}
+	for _,member:=range ids{
+		id,err:=parseADNativeGUID(member.SnapshotID)
+		if err!=nil{return err}
+		_,found,err:=q.snapshotProperties(id)
+		if err!=nil{return err}
+		if found{return fmt.Errorf("historical snapshot still present")}
+	}
+	return nil
+}
