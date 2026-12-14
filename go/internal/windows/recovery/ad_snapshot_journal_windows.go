@@ -125,6 +125,10 @@ func inspectADInitialJournalHistory(sid string,claimCount int)(err error){
 // Verify the complete five-key claim again and bind the journal to the
 // exact canonical record before creating the new nonvolatile registry key.
 func persistADSnapshotJournal(r adReplayRecord,j adSnapshotJournal)(err error){
+	return persistADSnapshotJournalWithHistory(r,j,adClosedHistory{})
+}
+
+func persistADSnapshotJournalWithHistory(r adReplayRecord,j adSnapshotJournal,history adClosedHistory)(err error){
 	raw,err:=encodeADSnapshotJournal(j,r)
 	if err!=nil{return err}
 	parents,err:=openADReplayParents(r.WorkerSID,syscall.KEY_ENUMERATE_SUB_KEYS|syscall.KEY_QUERY_VALUE)
@@ -132,8 +136,12 @@ func persistADSnapshotJournal(r adReplayRecord,j adSnapshotJournal)(err error){
 	defer func(){err=errors.Join(err,closeADReplayParents(parents))}()
 	records,err:=readADReplayParents(parents)
 	if err!=nil{return err}
-	if count,err:=reconcileADReplayClaims(records,r.WorkerSID);err!=nil||count!=1{
-		return fmt.Errorf("initial AD replay history not uniquely reserved: %v",err)
+	if count,err:=reconcileADReplayClaims(records,r.WorkerSID);err!=nil||count!=len(history.operations)+1{
+		return fmt.Errorf("AD replay history differs from reviewed history plus current reservation: %v",err)
+	}
+	if len(records)!=len(history.records)+5{return fmt.Errorf("AD replay claim count changed")}
+	for key,expected:=range history.records{
+		if !bytes.Equal(records[key],expected){return fmt.Errorf("historical replay claim changed")}
 	}
 	claim,err:=json.Marshal(r)
 	if err!=nil{return err}
@@ -143,7 +151,12 @@ func persistADSnapshotJournal(r adReplayRecord,j adSnapshotJournal)(err error){
 	defer func(){err=errors.Join(err,syscall.RegCloseKey(parent))}()
 	names,err:=stateNames(parent,maxStateKeys)
 	if err!=nil{return err}
-	if len(names)!=0{return fmt.Errorf("snapshot journal already present; hold retained")}
+	if len(names)!=len(history.operations){return fmt.Errorf("snapshot journal history changed")}
+	want:=map[string]bool{}
+	for _,r:=range history.operations{want[r.OperationID]=true}
+	for _,name:=range names{
+		if !want[name]{return fmt.Errorf("unexpected historical snapshot journal")}
+	}
 	child,err:=createStateKey(parent,r.OperationID,raw)
 	if err!=nil{return err}
 	if err:=syscall.RegCloseKey(child);err!=nil{return err}
