@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"syscall"
 	"time"
 
@@ -153,5 +154,71 @@ func persistADSnapshotJournal(r adReplayRecord,j adSnapshotJournal)(err error){
 	if _,err:=stateNames(child,0);err!=nil{return err}
 	if _,err:=decodeADSnapshotJournal(got,r);err!=nil{return err}
 	if !bytes.Equal(got,raw){return fmt.Errorf("snapshot journal readback mismatch")}
+	return nil
+}
+
+// adHistoryResolution is the deliberately narrow first terminal record.
+// It records administrative reconciliation of a failed unpublished
+// candidate, not a completed backup. The protected store and native
+// cleanup observation must be checked by the caller before accepting it.
+// Hashes bind the exact immutable claim and snapshot journal bytes.
+type adHistoryResolution struct {
+	Schema string `json:"schema"`
+	OperationID string `json:"operation_id"`
+	ClaimSHA256 string `json:"claim_sha256"`
+	JournalSHA256 string `json:"journal_sha256"`
+	ReviewedUTC string `json:"reviewed_utc"`
+	State string `json:"state"`
+}
+
+func decodeADHistoryResolution(raw,claim,journal []byte,r adReplayRecord,j adSnapshotJournal,now time.Time)(adHistoryResolution,error){
+	var x adHistoryResolution
+	if len(raw)==0||len(raw)>maxPolicyBytes{return x,fmt.Errorf("invalid AD history resolution size")}
+	if err:=json.Unmarshal(raw,&x);err!=nil{return x,err}
+	canonical,err:=json.Marshal(x)
+	if err!=nil||!bytes.Equal(canonical,raw){return x,fmt.Errorf("noncanonical AD history resolution")}
+	if x.Schema!="guidon.ad_capture_history_resolution.v1"||x.OperationID!=r.OperationID||
+		x.ClaimSHA256!=digest(claim)||x.JournalSHA256!=digest(journal)||
+		x.State!="failed_unpublished_candidate_preserved_snapshot_absence_reviewed"{
+		return x,fmt.Errorf("AD history resolution binding mismatch")
+	}
+	reviewed,err:=utc(x.ReviewedUTC)
+	observed,oe:=utc(j.ObservedUTC)
+	if err!=nil||oe!=nil||reviewed.Before(observed)||reviewed.After(now){
+		return x,fmt.Errorf("AD history resolution time invalid")
+	}
+	return x,nil
+}
+
+// Validate a complete immutable ledger before admitting another operation.
+// A missing claim, journal, terminal record, duplicate snapshot ID/set or
+// still-observed snapshot is a hold. No record is deleted. This pure
+// boundary intentionally does not query VSS or trust arbitrary caller data.
+// The native adapter must obtain admin-controlled resolutions and fresh
+// snapshot observations under the shared capture ownership lock.
+func validateADClosedHistory(records map[adReplayKey][]byte,journals,resolutions map[string][]byte,sid string,now time.Time,snapshotAbsent func(adSnapshotJournal)error)error{
+	count,err:=reconcileADReplayClaims(records,sid)
+	if err!=nil{return err}
+	if len(journals)!=count||len(resolutions)!=count{return fmt.Errorf("incomplete or orphan AD operation history")}
+	if count>0&&(snapshotAbsent==nil||now.IsZero()){return fmt.Errorf("fresh AD history observation required")}
+	seen:=map[string]bool{}
+	for key,claim:=range records{
+		if key.Parent!="Operations"{continue}
+		r,err:=decodeADReplayRecord(claim)
+		if err!=nil{return err}
+		jraw,ok:=journals[r.OperationID]
+		if !ok{return fmt.Errorf("AD operation journal missing")}
+		j,err:=decodeADSnapshotJournal(jraw,r)
+		if err!=nil{return err}
+		ids:=[]string{j.SetID}
+		for _,m:=range j.Members{ids=append(ids,m.SnapshotID)}
+		for _,id:=range ids{
+			id=strings.ToLower(id)
+			if seen[id]{return fmt.Errorf("duplicate AD history snapshot identity")}
+			seen[id]=true
+		}
+		if _,err:=decodeADHistoryResolution(resolutions[r.OperationID],claim,jraw,r,j,now);err!=nil{return err}
+		if err:=snapshotAbsent(j);err!=nil{return fmt.Errorf("AD historical snapshot absence not established: %w",err)}
+	}
 	return nil
 }
