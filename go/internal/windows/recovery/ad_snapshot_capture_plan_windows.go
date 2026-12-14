@@ -167,19 +167,24 @@ func matchADSnapshotManifest(plan adSnapshotCapturePlan,entries []adManifestEntr
 // writer. A failure poisons the package. The encrypted snapshot inventory
 // is retained for independent review; this is not VSS execution authority.
 func (w *adPackageWriter)addSnapshotInventory(r *adShadowReader,inventory ADSnapshotInventory,maxObjectBytes uint64)(out adSnapshotCapturePlan,err error){
+	stage:="shadow_capture_plan"
+	defer func(){if err!=nil{w.abort();err=wrapADShadowStage(stage,err)}}()
 	if w.failed||w.finished{return out,fmt.Errorf("AD package not writable")}
-	defer func(){if err!=nil{w.abort()}}()
 	out,err=buildADSnapshotCapturePlan(inventory)
 	if err!=nil{return out,err}
 	if r==nil||maxObjectBytes==0||maxObjectBytes>adEnvelopeMaxBytes{return out,fmt.Errorf("invalid snapshot capture inputs")}
+	stage="shadow_capture_mapping"
 	for _,o:=range out.Objects{
 		if _,_,err:=r.path(o.Path);err!=nil{return out,err}
 	}
 	for _,s:=range r.sources{if s.SetID!=w.manifest.SnapshotSetID{return out,fmt.Errorf("snapshot reader set differs from package")}}
+	stage="shadow_capture_object_package"
 	for _,o:=range out.Objects{
 		if err:=w.addShadowObject(r,o.Path,o.Kind,o.Declarations,maxObjectBytes);err!=nil{return out,err}
 	}
+	stage="shadow_capture_manifest_match"
 	if err:=matchADSnapshotManifest(out,w.manifest.Entries);err!=nil{return out,err}
+	stage="shadow_capture_inventory_metadata"
 	b,err:=json.Marshal(inventory)
 	if err!=nil{return out,err}
 	defer clear(b)
