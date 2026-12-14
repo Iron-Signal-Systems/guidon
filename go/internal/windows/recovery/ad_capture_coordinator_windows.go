@@ -17,6 +17,10 @@ import (
 // requester. Do not call DiscoverVSSComponents again in this process:
 // COM security is process-wide, and instance IDs are session-specific.
 func inspectADSameSessionContract(inventory ad.VSSInventory,job ADCaptureJob)(ADCaptureContract,error){
+	return inspectADSameSessionContractWithHistory(inventory,job,adClosedHistory{})
+}
+
+func inspectADSameSessionContractWithHistory(inventory ad.VSSInventory,job ADCaptureJob,history adClosedHistory)(ADCaptureContract,error){
 	meta,err:=ad.DiscoverRecoveryMetadata()
 	if err!=nil{return ADCaptureContract{},err}
 	c,err:=buildADRecoveryScopeCandidate(inventory,meta,expandSourcePath,resolveSource)
@@ -38,7 +42,7 @@ func inspectADSameSessionContract(inventory ad.VSSInventory,job ADCaptureJob)(AD
 	if err!=nil{return ADCaptureContract{},err}
 	out,err:=assembleADCaptureContract(preview,services)
 	if err!=nil{return out,err}
-	dest,err:=inspectADDestination(c,job.DestinationDrive,job.MinimumAvailableBytes)
+	dest,err:=inspectADDestinationWithHistory(c,job.DestinationDrive,job.MinimumAvailableBytes,history)
 	if err!=nil{return out,err}
 	out.Destination=&dest
 	_,out.ScopeCandidateSHA256,err=BuildADCaptureScopeCandidate(out)
