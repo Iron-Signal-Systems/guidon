@@ -6,6 +6,8 @@ package recovery
 
 import (
 	"testing"
+	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/Iron-Signal-Systems/guidon/go/internal/windows/ad"
@@ -42,4 +44,64 @@ func TestADCaptureCriticalDiskExclusion(t *testing.T){
 	if err!=nil||len(v)!=1||v[0]!=candidateVolume{t.Fatalf("source selection %v %v",v,err)}
 	critical[0].DiskNumber=5
 	if _,err:=adCaptureSourceVolumes(c,critical);err==nil{t.Fatal("critical disk accepted as destination")}
+}
+
+// Old v1 and new v2 records must coexist on the same destination disk.
+// Reconciliation does not erase either operation or make its IDs reusable.
+func TestADClosedHistoryRetainsDestinationClaims(t *testing.T){
+	old:=testADReplayRecord(t)
+	next:=old
+	next.Schema=adReplaySchemaV2
+	next.OperationID="019b0000-0000-7000-8000-000000000011"
+	next.JobID="019b0000-0000-7000-8000-000000000012"
+	next.ApprovalID="019b0000-0000-7000-8000-000000000013"
+	next.NonceSHA256=digest([]byte("new nonce"))
+	next.JobSHA256=digest([]byte("new job"))
+	next.ApprovalSHA256=digest([]byte("new approval"))
+	records:=map[adReplayKey][]byte{}
+	create:=func(k adReplayKey,b []byte)error{
+		if _,ok:=records[k];ok{return errors.New("existing claim")}
+		records[k]=append([]byte(nil),b...)
+		return nil
+	}
+	if err:=writeADReplayClaims(old,create);err!=nil{t.Fatal(err)}
+	if old.destinationKey()!=old.DestinationDiskID{t.Fatal("v1 destination key changed")}
+	if next.destinationKey()!=next.DestinationDiskID+"-"+next.OperationID{t.Fatal("v2 destination key not operation scoped")}
+	if err:=writeADReplayClaims(next,create);err!=nil{t.Fatal(err)}
+	if count,err:=reconcileADReplayClaims(records,old.WorkerSID);err!=nil||count!=2||len(records)!=10{t.Fatalf("history %d claims %d: %v",count,len(records),err)}
+	if err:=writeADReplayClaims(old,create);err==nil{t.Fatal("old operation replay accepted")}
+	journals,resolutions:=map[string][]byte{},map[string][]byte{}
+	now:=time.Date(2026,12,13,15,3,0,0,time.UTC)
+	observed:=now.Add(-time.Minute)
+	sets:=[]string{"22222222-2222-4222-8222-222222222222","44444444-4444-4444-8444-444444444444"}
+	snaps:=[]string{"33333333-3333-4333-8333-333333333333","55555555-5555-4555-8555-555555555555"}
+	for i,r:=range []adReplayRecord{old,next}{
+		j,err:=newADSnapshotJournal(r,[]string{candidateVolume},[]ad.ADCopySnapshot{{VolumeGUID:candidateVolume,SetID:sets[i],SnapshotID:snaps[i]}},observed)
+		if err!=nil{t.Fatal(err)}
+		b,err:=encodeADSnapshotJournal(j,r)
+		if err!=nil{t.Fatal(err)}
+		journals[r.OperationID]=b
+		x:=adHistoryResolution{
+			Schema:"guidon.ad_capture_history_resolution.v1",OperationID:r.OperationID,
+			ClaimSHA256:digest(records[adReplayKey{"Operations",r.OperationID}]),JournalSHA256:digest(b),
+			ReviewedUTC:now.Format(time.RFC3339Nano),State:"failed_unpublished_candidate_preserved_snapshot_absence_reviewed",
+		}
+		resolutions[r.OperationID],err=json.Marshal(x)
+		if err!=nil{t.Fatal(err)}
+	}
+	calls:=0
+	absent:=func(adSnapshotJournal)error{calls++;return nil}
+	if err:=validateADClosedHistory(records,journals,resolutions,old.WorkerSID,now,absent);err!=nil||calls!=2{t.Fatalf("closed history: checks=%d err=%v",calls,err)}
+	if err:=validateADClosedHistory(records,journals,resolutions,old.WorkerSID,now,func(adSnapshotJournal)error{return errors.New("snapshot still present")});err==nil{t.Fatal("live snapshot accepted")}
+	if err:=validateADClosedHistory(records,journals,resolutions,old.WorkerSID,now,nil);err==nil{t.Fatal("missing native observation accepted")}
+	saved:=resolutions[old.OperationID]
+	delete(resolutions,old.OperationID)
+	if err:=validateADClosedHistory(records,journals,resolutions,old.WorkerSID,now,absent);err==nil{t.Fatal("unresolved operation accepted")}
+	resolutions[old.OperationID]=resolutions[next.OperationID]
+	if err:=validateADClosedHistory(records,journals,resolutions,old.WorkerSID,now,absent);err==nil{t.Fatal("foreign resolution accepted")}
+	resolutions[old.OperationID]=saved
+	if err:=validateADClosedHistory(records,journals,resolutions,old.WorkerSID,now.Add(-time.Second),absent);err==nil{t.Fatal("future reconciliation accepted")}
+	delete(journals,old.OperationID)
+	if err:=validateADClosedHistory(records,journals,resolutions,old.WorkerSID,now,absent);err==nil{t.Fatal("missing journal accepted")}
+	if len(records)!=10{t.Fatal("history mutated")}
 }
