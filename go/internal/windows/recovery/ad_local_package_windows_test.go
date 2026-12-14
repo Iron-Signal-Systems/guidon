@@ -42,6 +42,25 @@ func TestADLocalCandidatePublication(t *testing.T){
 	receipt,sig,commit:=read(adLocalReceiptName),read(adLocalSignatureName),read(adLocalCommitName)
 	if _,err:=decodeADLocalCommit(commit,m.OperationID,digest(receipt),digest(sig));err!=nil{t.Fatal(err)}
 	if digest(commit)!=out.CommitSHA256{t.Fatal("commit readback digest mismatch")}
+	// Exercise the public offline adapter with separately supplied identities
+	// and a local PKCS#1 key, without giving it the producer private key.
+	pubPath,privatePath:=adJoinNative(root,"producer.pub"),adJoinNative(root,"recipient.private.der")
+	if err:=os.WriteFile(pubPath,pub,0600);err!=nil{t.Fatal(err)}
+	if err:=os.WriteFile(privatePath,x509.MarshalPKCS1PrivateKey(key),0600);err!=nil{t.Fatal(err)}
+	q:=ADCandidateVerificationRequest{
+		Directory:p.path,OperationID:m.OperationID,ReceiptSHA256:out.ReceiptSHA256,CommitSHA256:out.CommitSHA256,
+		JobSHA256:m.JobSHA256,ApprovalSHA256:m.ApprovalSHA256,ProfileSHA256:m.ProfileSHA256,ScopeSHA256:m.ScopeSHA256,SnapshotSetID:m.SnapshotSetID,
+		ProducerPublicPath:pubPath,ProducerPin:digest(pub),RecipientPrivatePath:privatePath,RecipientPin:digest(der),
+	}
+	verified,err:=VerifyADCandidatePackage(q,now)
+	if err!=nil||verified.EntryCount!=1||verified.PlaintextBytes!=uint64(len("<synthetic/>"))||verified.State!="package_bytes_verified_coverage_unverified"{t.Fatalf("offline adapter %+v %v",verified,err)}
+	wrong:=q;wrong.ScopeSHA256=digest([]byte("wrong scope"))
+	if _,err:=VerifyADCandidatePackage(wrong,now);err==nil{t.Fatal("foreign scope accepted")}
+	wrong=q;wrong.CommitSHA256=digest([]byte("wrong commit"))
+	if _,err:=VerifyADCandidatePackage(wrong,now);err==nil{t.Fatal("foreign commit accepted")}
+	wrong=q;wrong.RecipientPin=digest([]byte("wrong recipient"))
+	if _,err:=VerifyADCandidatePackage(wrong,now);err==nil{t.Fatal("foreign recipient accepted")}
+
 	observed,err:=reconcileADLocalCandidateAt(root,m.OperationID,out.ReceiptSHA256,out.CommitSHA256,pub,digest(pub),now)
 	if err!=nil||observed.State!="candidate_ciphertext_reconciled_coverage_unverified"||observed.VolumeFlushState!="not_performed"{t.Fatalf("reconcile %+v %v",observed,err)}
 	called:=false
@@ -63,6 +82,7 @@ func TestADLocalCandidatePublication(t *testing.T){
 	bad:=read(adLocalDataName)
 	bad[len(bad)-1]^=1
 	if err:=os.WriteFile(adJoinNative(p.path,adLocalDataName),bad,0600);err!=nil{t.Fatal(err)}
+	if _,err:=VerifyADCandidatePackage(q,now);err==nil{t.Fatal("offline verifier accepted tampering")}
 	called=false
 	if observed,err:=inspectADLocalCandidateAt(root,m.OperationID,out.ReceiptSHA256,out.CommitSHA256,pub,digest(pub),now,func()error{called=true;return nil});err==nil||called||observed.State!="local_candidate_held"{t.Fatal("tampered candidate accepted or flushed")}
 }
