@@ -101,6 +101,16 @@ func captureADShadowObject(r *adShadowReader,original,kind string,dst io.Writer,
 	parent,err:=r.checkedDirectoryPath(root,parts[:len(parts)-1])
 	if err!=nil{return out,err}
 	path:=adJoinNative(parent,parts[len(parts)-1])
+	return captureADBackupObjectAtPath(path,original,kind,dst,maxBytes)
+}
+
+// The caller of this private leaf primitive owns path validation and the
+// temporary backup token. Production only reaches it through a verified
+// shadow mapping; native tests use newly created synthetic fixtures.
+func captureADBackupObjectAtPath(path,original,kind string,dst io.Writer,maxBytes uint64)(out adCapturedObjectEvidence,err error){
+	out=adCapturedObjectEvidence{OriginalPath:original,Kind:kind,State:"capture_incomplete"}
+	stage:="shadow_object_open"
+	defer func(){err=wrapADShadowStage(stage,err)}()
 	p,err:=syscall.UTF16PtrFromString(path)
 	if err!=nil{return out,err}
 	// GENERIC_READ | READ_CONTROL | ACCESS_SYSTEM_SECURITY.
@@ -108,6 +118,7 @@ func captureADShadowObject(r *adShadowReader,original,kind string,dst io.Writer,
 		nil,syscall.OPEN_EXISTING,syscall.FILE_FLAG_BACKUP_SEMANTICS|0x00200000,0)
 	if err!=nil{return out,fmt.Errorf("open protected snapshot object: %w",err)}
 	defer func(){err=errors.Join(err,syscall.CloseHandle(handle));if err!=nil{out.State="capture_incomplete"}}()
+	stage="shadow_object_identity"
 	var info syscall.ByHandleFileInformation
 	if err:=syscall.GetFileInformationByHandle(handle,&info);err!=nil{return out,err}
 	reparse:=info.FileAttributes&syscall.FILE_ATTRIBUTE_REPARSE_POINT!=0
@@ -125,25 +136,30 @@ func captureADShadowObject(r *adShadowReader,original,kind string,dst io.Writer,
 	out.LastWriteFiletime=adFiletime(info.LastWriteTime)
 	out.SizeBytes=uint64(info.FileSizeHigh)<<32|uint64(info.FileSizeLow)
 	if out.LinkCount==0{return out,fmt.Errorf("invalid snapshot object link count")}
+	stage="shadow_object_stream_inventory"
 	var expectedStreams []ADStreamObservation
 	if kind!="reparse"{
 		expectedStreams,err=adMetadataStreams(handle)
 		if err!=nil{return out,err}
 	}
+	stage="shadow_object_backup_reader"
 	reader,err:=newADNativeBackupReader(handle)
 	if err!=nil{return out,err}
 	defer func(){err=errors.Join(err,reader.close());if err!=nil{out.State="capture_incomplete"}}()
 	// Independently request owner, group, DACL and SACL from the very
 	// same immutable shadow handle. No ACL-only fallback.
+	stage="shadow_object_security_descriptor"
 	expected,err:=readADFullSecurityDescriptor(handle)
 	if err!=nil{return out,err}
 	defer clear(expected)
+	stage="shadow_object_backup_stream"
 	out.Streams,err=inspectADBackupStream(reader,dst,maxBytes,kind,func(body []byte)error{
-		if !bytes.Equal(body,expected){return fmt.Errorf("native backup security stream differs from independently observed full descriptor")}
+		if !bytes.Equal(body,expected){return wrapADShadowStage("shadow_object_security_comparison",fmt.Errorf("native backup security stream differs from independently observed full descriptor (stream bytes=%d, observed bytes=%d)",len(body),len(expected)))}
 		return nil
 	})
 	if err!=nil{return out,err}
 	if kind!="reparse"{
+		stage="shadow_object_data_stream_comparison"
 		if err:=matchADCapturedDataStreams(kind,out.SizeBytes,expectedStreams,out.Streams);err!=nil{return out,err}
 	}
 	out.State="backup_stream_written_coverage_unverified"
@@ -173,4 +189,16 @@ func readADFullSecurityDescriptor(handle syscall.Handle)([]byte,error){
 	body:=unsafe.Slice((*byte)(descriptor),int(n))
 	if body[0]!=1||body[3]&0x80==0{return nil,fmt.Errorf("shadow security descriptor is not self-relative")}
 	return append([]byte(nil),body...),nil
+}
+
+// Fixed diagnostic labels are safe for public candidate results; never
+// publish raw native errors, paths, ACLs, stream names or payload bytes.
+type adShadowStageError struct{ stage string; cause error }
+func(e *adShadowStageError)Error()string{return e.stage+": "+e.cause.Error()}
+func(e *adShadowStageError)Unwrap()error{return e.cause}
+func wrapADShadowStage(stage string,err error)error{
+	if err==nil{return nil}
+	var existing *adShadowStageError
+	if errors.As(err,&existing){return err}
+	return &adShadowStageError{stage,err}
 }
