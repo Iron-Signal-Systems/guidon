@@ -52,23 +52,27 @@ func inspectADSameSessionContract(inventory ad.VSSInventory,job ADCaptureJob)(AD
 // XML to the encrypted package writer. This does not authorize capture,
 // assert all directory-service coverage, or permit BackupComplete.
 func captureADSessionPackage(w *adPackageWriter,contract ADCaptureContract,maps []ad.ADCopySnapshot,docs []ad.ADCopyDocument,maxObjectBytes uint64)(out adSnapshotCapturePlan,err error){
+	stage:="shadow_capture_binding"
+	defer func(){if err!=nil{if w!=nil{w.abort()};err=wrapADShadowStage(stage,err)}}()
 	if w==nil{return out,fmt.Errorf("AD package writer required")}
-	defer func(){if err!=nil{w.abort()}}()
 	if contract.ScopeCandidateSHA256!=w.manifest.ScopeSHA256||contract.ScopeCandidateState!="draft_projection_observed_not_approved"{
 		return out,fmt.Errorf("same-session scope differs from package")
 	}
 	sources:=make([]adShadowSource,0,len(maps))
 	for _,m:=range maps{sources=append(sources,adShadowSource{m.VolumeGUID,m.Device,m.SetID,m.SnapshotID})}
+	stage="shadow_reader_init"
 	r,err:=newADShadowReader(sources,checkADShadowDirectory,readADDirectoryAtPath)
 	if err!=nil{return out,err}
 	p:=contract.Preview
+	stage="shadow_read_token"
 	err=withADReadToken(func()error{
 		i,e:=inventoryADSnapshot(p.Boundary,p.Exclusions,r)
-		if e!=nil{return e}
+		if e!=nil{return wrapADShadowStage("shadow_inventory",e)}
 		out,e=w.addSnapshotInventory(r,i,maxObjectBytes)
 		return e
 	})
 	if err!=nil{return out,err}
+	stage="shadow_writer_documents"
 	expected:=map[string]string{}
 	for _,x:=range p.Boundary.Candidate.SelectedWriters{
 		if _,ok:=expected[x.InstanceID];ok{return out,fmt.Errorf("duplicate selected writer identity")}
@@ -85,6 +89,7 @@ func captureADSessionPackage(w *adPackageWriter,contract ADCaptureContract,maps 
 	if len(expected)!=0{return out,fmt.Errorf("selected writer recovery document absent")}
 	// Record the observed service configuration as evidence, not a
 	// substitute for actual DNS/registry/service recovery data.
+	stage="shadow_service_metadata"
 	b,err:=json.Marshal(contract.Services)
 	if err!=nil{return out,err}
 	defer clear(b)
