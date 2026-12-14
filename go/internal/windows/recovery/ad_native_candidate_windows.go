@@ -97,7 +97,7 @@ func RunADNativeCandidate(expectedSID string,job,jobSig,approval,approvalSig []b
 			m:=adRecoveryManifest{Schema:adManifestSchema,OperationID:s.record.OperationID,
 				JobSHA256:s.record.JobSHA256,ApprovalSHA256:s.record.ApprovalSHA256,
 				ProfileSHA256:s.record.ProfileSHA256,ScopeSHA256:s.record.ScopeSHA256,SnapshotSetID:maps[0].SetID}
-			p,err=createADLocalPackage(s.evidence.Job,m,s.packageTrust.RecipientDER,s.packageTrust.RecipientPin,maxBytes)
+			p,err=createADLocalPackageWithHistory(s.evidence.Job,m,s.packageTrust.RecipientDER,s.packageTrust.RecipientPin,maxBytes,s.history)
 			if err!=nil{return err}
 			out.FailureStage="shadow_capture"
 			plan,err:=captureADSessionPackage(p.writer,s.contract,maps,docs,maxObjectBytes)
