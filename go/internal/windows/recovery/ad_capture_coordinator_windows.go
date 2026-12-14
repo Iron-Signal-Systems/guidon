@@ -6,6 +6,7 @@ package recovery
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -112,6 +113,7 @@ func confirmADCompleteComponentCoverage(plan adSnapshotCapturePlan)error{
 // ADScopeDiagnostics contains only digests and counts, never raw source
 // paths, registry values, writer XML, or protected file contents.
 type ADScopeDiagnostics struct {
+	ClosedHistoryCount int `json:"closed_history_count"`
 	ScopeSHA256 string `json:"scope_sha256"`
 	Sections map[string]string `json:"sections"`
 	WriterBlockers int `json:"writer_blockers"`
@@ -156,10 +158,16 @@ func InspectADScopeDigests(c ADCaptureContract)(out ADScopeDiagnostics,err error
 // reserve state, define a snapshot or publish any data to the destination.
 func InspectADWorkerFullScope(sid,drive string,minimum uint64)(out ADScopeDiagnostics,err error){
 	if _,err:=ObserveWorkerIdentity(sid);err!=nil{return out,err}
+	lock,err:=acquireSharedCaptureLock(sid)
+	if err!=nil{return out,err}
+	defer func(){err=errors.Join(err,lock.close())}()
 	err=ad.InspectADFullCandidateMetadata(func(inventory ad.VSSInventory)error{
-		c,err:=inspectADSameSessionContract(inventory,ADCaptureJob{DestinationDrive:drive,MinimumAvailableBytes:minimum})
+		history,err:=inspectADClosedHistory(sid)
+		if err!=nil{return &adAdmissionStageError{"reconciled_operation_history",err}}
+		c,err:=inspectADSameSessionContractWithHistory(inventory,ADCaptureJob{DestinationDrive:drive,MinimumAvailableBytes:minimum},history)
 		if err!=nil{return err}
 		out,err=InspectADScopeDigests(c)
+		out.ClosedHistoryCount=len(history.operations)
 		return err
 	})
 	return out,err
