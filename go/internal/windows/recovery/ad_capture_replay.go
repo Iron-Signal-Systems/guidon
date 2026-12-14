@@ -32,6 +32,21 @@ type adReplayRecord struct {
 
 type adReplayKey struct { Parent, Name string }
 
+const (
+	adReplaySchemaV1 = "guidon.ad_capture_replay_record.v1"
+	adReplaySchemaV2 = "guidon.ad_capture_replay_record.v2"
+)
+
+// V1 used the disk ID as a permanent destination key. Preserve those
+// exact keys and canonical bytes when reading historical records.
+// V2 reserves a destination per operation, allowing history to accumulate
+// without overwriting the prior disk claim. A separate reconciliation
+// gate must authorize reuse; merely changing the key never permits it.
+func (r adReplayRecord) destinationKey() string {
+	if r.Schema==adReplaySchemaV2{return r.DestinationDiskID+"-"+r.OperationID}
+	return r.DestinationDiskID
+}
+
 func (r adReplayRecord) keys() []adReplayKey {
 	// Consume the operation first. A collision anywhere leaves any prefix
 	// permanently held; no rollback, deletion, or automatic retry.
@@ -40,7 +55,7 @@ func (r adReplayRecord) keys() []adReplayKey {
 		{"Jobs",r.JobID},
 		{"Approvals",r.ApprovalID},
 		{"Nonces",strings.TrimPrefix(r.NonceSHA256,"sha256:")},
-		{"Destinations",r.DestinationDiskID},
+		{"Destinations",r.destinationKey()},
 	}
 }
 
@@ -56,7 +71,7 @@ func newADReplayRecord(e ADCaptureSignatureEvidence,now time.Time)(adReplayRecor
 	if _,_,err:=adCaptureLifetime(p.IssuedAt,p.ExpiresAt,now,24*time.Hour);err!=nil{return adReplayRecord{},err}
 	if _,_,err:=adCaptureLifetime(a.IssuedAt,a.ExpiresAt,now,15*time.Minute);err!=nil{return adReplayRecord{},err}
 	r:=adReplayRecord{
-		Schema:"guidon.ad_capture_replay_record.v1",JobID:p.JobID,OperationID:p.OperationID,ApprovalID:a.ApprovalID,
+		Schema:adReplaySchemaV1,JobID:p.JobID,OperationID:p.OperationID,ApprovalID:a.ApprovalID,
 		NonceSHA256:digest([]byte(p.Nonce)),JobSHA256:e.JobSHA256,ApprovalSHA256:e.ApprovalSHA256,
 		ScopeSHA256:p.ScopeSHA256,ProfileSHA256:p.ProfileSHA256,DestinationDiskID:p.DestinationDiskID,
 		DestinationVolumeGUID:p.DestinationVolumeGUID,WorkerSID:p.WorkerSID,ClaimedUTC:now.UTC().Format(time.RFC3339Nano),
@@ -65,7 +80,7 @@ func newADReplayRecord(e ADCaptureSignatureEvidence,now time.Time)(adReplayRecor
 }
 
 func (r adReplayRecord) validate()error{
-	if r.Schema!="guidon.ad_capture_replay_record.v1" || !nonzeroUUID(r.JobID,true) ||
+	if (r.Schema!=adReplaySchemaV1&&r.Schema!=adReplaySchemaV2) || !nonzeroUUID(r.JobID,true) ||
 		!nonzeroUUID(r.OperationID,true)||!nonzeroUUID(r.ApprovalID,true)||
 		r.JobID==r.OperationID||r.JobID==r.ApprovalID||r.OperationID==r.ApprovalID||
 		!nonzeroUUID(r.DestinationDiskID,false){
