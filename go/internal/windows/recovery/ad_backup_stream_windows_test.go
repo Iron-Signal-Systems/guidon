@@ -6,6 +6,7 @@ package recovery
 
 import (
 	"io"
+	"fmt"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -33,4 +34,41 @@ func TestADNativeBackupReadTemporaryFile(t *testing.T){
 		t.Fatalf("native BackupRead %+v %v %v",out,readErr,closeErr)
 	}
 	if err:=matchADCapturedDataStreams("file",uint64(len("ordinary data")),expected,out);err!=nil{t.Fatalf("native stream comparison %+v %+v: %v",expected,out.DataObjects,err)}
+}
+
+// Explicit native lab acceptance, not a default CI privilege requirement.
+// Only newly created synthetic fixtures are read. This exercises the
+// production leaf reader, including the complete independent descriptor
+// check and existing backup/security token, without VSS or AD data.
+func TestADNativeProtectedBackupFixtures(t *testing.T){
+	if os.Getenv("GUIDON_AD_NATIVE_FIXTURES")!="1"{t.Skip("explicit native fixture test required")}
+	dir:=t.TempDir()
+	file:=filepath.Join(dir,"ordinary.txt")
+	empty:=filepath.Join(dir,"empty.txt")
+	child:=filepath.Join(dir,"child")
+	if err:=os.WriteFile(file,[]byte("synthetic ordinary data"),0600);err!=nil{t.Fatal(err)}
+	if err:=os.WriteFile(file+":guidon-test",[]byte("synthetic alternate data"),0600);err!=nil{t.Fatal(err)}
+	if err:=os.WriteFile(empty,nil,0600);err!=nil{t.Fatal(err)}
+	if err:=os.Mkdir(child,0700);err!=nil{t.Fatal(err)}
+	if err:=os.WriteFile(child+":guidon-test",[]byte("synthetic directory stream"),0600);err!=nil{t.Fatal(err)}
+	for _,f:=range []struct{name,path,kind string}{
+		{"ordinary_with_ads",file,"file"},
+		{"empty_file",empty,"file"},
+		{"directory_with_ads",child,"directory"},
+		{"ordinary_directory",dir,"directory"},
+	}{
+		t.Run(f.name,func(t *testing.T){
+			var evidence adCapturedObjectEvidence
+			err:=withADReadToken(func()error{
+				var err error
+				evidence,err=captureADBackupObjectAtPath(f.path,f.path,f.kind,io.Discard,1<<20)
+				return err
+			})
+			if err!=nil{t.Fatal(fmt.Errorf("synthetic fixture capture: %w",err))}
+			if evidence.State!="backup_stream_written_coverage_unverified"||evidence.Streams.SecurityStreams!=1{
+				t.Fatal("native fixture evidence incomplete")
+			}
+			t.Logf("FIXTURE_PASS kind=%s streams=%d security=%d bytes=%d",f.kind,evidence.Streams.StreamCount,evidence.Streams.SecurityStreams,evidence.Streams.Bytes)
+		})
+	}
 }
