@@ -129,7 +129,11 @@ func encodeADRestoreJunction(target string)([]byte,error){
 // BACKUP_REPARSE_DATA payload is replayed. This is not an ACL boundary
 // against a competing administrator or an arbitrary live restore API.
 // https://learn.microsoft.com/windows/win32/api/winioctl/ni-winioctl-fsctl_set_reparse_point
-func createADStagedJunction(root,aliasRelative,targetRelative string)(err error){
+func createADStagedJunction(root,aliasRelative,targetRelative string)error{
+ return createADStagedJunctionInternal(root,aliasRelative,targetRelative,nil)
+}
+
+func createADStagedJunctionInternal(root,aliasRelative,targetRelative string,metadata *adRestoreJunctionMetadata)(err error){
  if !filepath.IsAbs(root)||filepath.Clean(root)!=root||len(root)<4||root[1]!=':'||root[2]!='\\'{
   return fmt.Errorf("ordinary local staging root required")
  }
@@ -173,12 +177,15 @@ func createADStagedJunction(root,aliasRelative,targetRelative string)(err error)
  if err:=os.Mkdir(alias,0700);err!=nil{return err}
  p,err:=syscall.UTF16PtrFromString(alias)
  if err!=nil{return err}
- h,err:=syscall.CreateFile(p,0x40000000|0x80,0,nil,syscall.OPEN_EXISTING,syscall.FILE_FLAG_BACKUP_SEMANTICS|0x00200000,0)
+ access:=uint32(0x40000000|0x80)
+ if metadata!=nil{access|=0x100|0x20000|0x40000|0x80000|0x01000000}
+ h,err:=syscall.CreateFile(p,access,0,nil,syscall.OPEN_EXISTING,syscall.FILE_FLAG_BACKUP_SEMANTICS|0x00200000,0)
  if err!=nil{return err}
- defer func(){err=errors.Join(err,syscall.CloseHandle(h))}()
+ defer func(){if h!=0{err=errors.Join(err,syscall.CloseHandle(h))}}()
  var info syscall.ByHandleFileInformation
  if err:=syscall.GetFileInformationByHandle(h,&info);err!=nil{return err}
  if info.FileAttributes&0x10==0||info.FileAttributes&0x400!=0||info.VolumeSerialNumber!=serial{return fmt.Errorf("invalid new alias directory")}
+ if metadata!=nil{if err:=metadata.restoreSecurity(h);err!=nil{return err}}
  var n uint32
  if err:=syscall.DeviceIoControl(h,adSetReparsePoint,&raw[0],uint32(len(raw)),nil,0,&n,nil);err!=nil{return err}
  if err:=syscall.GetFileInformationByHandle(h,&info);err!=nil{return err}
@@ -189,5 +196,22 @@ func createADStagedJunction(root,aliasRelative,targetRelative string)(err error)
  got,err:=decodeADJunction(b[:n])
  if err!=nil{return err}
  if got.substitute!="\\??\\"+target||got.print!=target{return fmt.Errorf("staged junction readback mismatch")}
+ if metadata!=nil{
+  if err:=metadata.finalize(h);err!=nil{return err}
+  // NTFS may finalize timestamps at handle close. Verify the exact
+  // same leaf identity via a new no-follow handle while parents are held.
+  before:=info
+  closeErr:=syscall.CloseHandle(h);h=0
+  if closeErr!=nil{return closeErr}
+  h,err=syscall.CreateFile(p,0x80|0x20000|0x01000000,syscall.FILE_SHARE_READ,nil,syscall.OPEN_EXISTING,syscall.FILE_FLAG_BACKUP_SEMANTICS|0x00200000,0)
+  if err!=nil{h=0;return err}
+  if err:=syscall.GetFileInformationByHandle(h,&info);err!=nil{return err}
+  if !sameADRestoreFile(before,info){return fmt.Errorf("junction leaf changed during metadata finalization")}
+  if err:=metadata.verify(h);err!=nil{return err}
+  if err:=syscall.DeviceIoControl(h,adGetReparsePoint,nil,0,&b[0],uint32(len(b)),&n,nil);err!=nil{return err}
+  if n>uint32(len(b)){return fmt.Errorf("oversized finalized junction readback")}
+  names,err:=decodeADJunction(b[:n])
+  if err!=nil||names!=got{return fmt.Errorf("junction mapping changed during metadata finalization")}
+ }
  return nil
 }
