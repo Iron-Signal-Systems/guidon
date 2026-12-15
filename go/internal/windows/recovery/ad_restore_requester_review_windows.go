@@ -9,14 +9,16 @@ import (
  "fmt"
  "io"
  "sort"
+ "time"
 
  "github.com/Iron-Signal-Systems/guidon/go/internal/windows/ad"
 )
 
 // This report distinguishes a valid captured requester document from a
 // completed system-state backup. The current candidate never sent
-// BackupComplete. Expiration metadata is opaque until its format is
-// established; its mere presence is not proof that it is unexpired.
+// BackupComplete. The observed expiration encoding is interpreted only
+// as a diagnostic; even a future inferred expiration proves neither
+// valid source time nor recovery eligibility.
 type ADRequesterReview struct {
  State string
  DocumentSHA256 string
@@ -24,6 +26,10 @@ type ADRequesterReview struct {
  ExplicitComponentsExpected int
  SelectionMatches bool
  NTDSExpirationState string
+ NTDSExpirationFormatState string `json:",omitempty"`
+ NTDSInferredExpirationUTC string `json:",omitempty"`
+ NTDSExpirationReviewUTC string `json:",omitempty"`
+ NTDSWriterlessRestoreFlag string `json:",omitempty"`
  SystemWriterSelected bool
  SystemStateCoverage string
  BackupCompletionState string
@@ -34,7 +40,7 @@ type adSavedComponentKey struct {
  Type uint32
 }
 
-func assessADSavedRequester(selection ad.ADSelection,rows []ad.SavedVSSComponent)(out ADRequesterReview,err error){
+func assessADSavedRequester(selection ad.ADSelection,rows []ad.SavedVSSComponent,now time.Time)(out ADRequesterReview,err error){
  out.State="saved_requester_selection_review_required"
  out.SystemStateCoverage="not_established"
  out.BackupCompletionState="candidate_backup_complete_not_dispatched"
@@ -55,22 +61,37 @@ func assessADSavedRequester(selection ad.ADSelection,rows []ad.SavedVSSComponent
  out.SelectionMatches=len(rows)==len(expected)
  seen:=map[adSavedComponentKey]bool{}
  ntds:=0
+ var ntdsComponent ad.SavedVSSComponent
  for _,c:=range rows{
   k:=adSavedComponentKey{c.WriterID,c.InstanceID,c.LogicalPath,c.Name,c.Type}
   if seen[k]||!expected[k]{out.SelectionMatches=false}
   seen[k]=true
   if c.WriterID=="b2014c9e-8711-4c5c-a5a9-3cf384484757"{
    ntds++
-   switch c.BackupMetadataState{
-   case "present_opaque_format_unverified":out.NTDSExpirationState="present_expiration_format_unverified"
-   case "absent":out.NTDSExpirationState="expiration_metadata_absent"
-   default:out.NTDSExpirationState="expiration_getter_unavailable"
-   }
+   ntdsComponent=c
   }
  }
- if ntds!=1{out.NTDSExpirationState="ntds_component_count_requires_review"}
- if out.SelectionMatches{out.State="saved_requester_selection_accounted_recovery_unverified"}
  out.Components=append([]ad.SavedVSSComponent(nil),rows...)
+ switch{
+ case !out.SelectionMatches:
+  out.NTDSExpirationState="requester_selection_mismatch"
+ case ntds!=1:
+  out.NTDSExpirationState="ntds_component_count_requires_review"
+ case ntdsComponent.Name!="ntds"||ntdsComponent.Type!=1:
+  out.NTDSExpirationState="ntds_component_identity_requires_review"
+ default:
+  assessNTDSExpiration(&out,ntdsComponent,now)
+ }
+ if out.SelectionMatches{out.State="saved_requester_selection_accounted_recovery_unverified"}
+ // Never disclose a sample from an unmatched, ambiguous, or unexpected
+ // component. The native interpretation itself is excluded from row JSON.
+ for i:=range out.Components{
+  c:=&out.Components[i]
+  if !out.SelectionMatches||ntds!=1||c.WriterID!="b2014c9e-8711-4c5c-a5a9-3cf384484757"||c.Name!="ntds"||c.Type!=1{
+   c.NTDSMetadataSample=""
+   c.NTDSInterpretation=ad.NTDSMetadataInterpretation{}
+  }
+ }
  sort.Slice(out.Components,func(i,j int)bool{
   a,b:=out.Components[i],out.Components[j]
   if a.WriterID!=b.WriterID{return a.WriterID<b.WriterID}
@@ -81,7 +102,42 @@ func assessADSavedRequester(selection ad.ADSelection,rows []ad.SavedVSSComponent
  return out,nil
 }
 
-func reviewADSavedRequester(m adRecoveryManifest,metadata *adCoverageMetadata,open adStageStreamOpener,examine func([]byte)([]ad.SavedVSSComponent,error))(out ADRequesterReview,err error){
+// assessNTDSExpiration reports evidence, not authorization. Treat equality
+// as inferred expiry; the supplied review clock is not attested source
+// time. No expiry comparison can establish that a backup is recoverable.
+func assessNTDSExpiration(out *ADRequesterReview,c ad.SavedVSSComponent,now time.Time){
+ switch c.BackupMetadataState{
+ case "absent":
+  out.NTDSExpirationState="expiration_metadata_absent"
+ case "present_opaque_format_unverified":
+  out.NTDSExpirationState="present_expiration_format_unverified"
+  i:=c.NTDSInterpretation
+  switch i.FormatState{
+  case "unrecognized_or_malformed":
+   out.NTDSExpirationFormatState=i.FormatState
+   out.NTDSExpirationState="expiration_format_unrecognized_or_malformed"
+  case "observed_format_interpretation_unverified":
+   if i.ExpirationUTC.IsZero()||(i.WriterlessRestore!="Y"&&i.WriterlessRestore!="N"){return}
+   out.NTDSExpirationFormatState=i.FormatState
+   out.NTDSInferredExpirationUTC=i.ExpirationUTC.UTC().Format(time.RFC3339)
+   out.NTDSWriterlessRestoreFlag=i.WriterlessRestore
+   if now.IsZero(){
+    out.NTDSExpirationState="inferred_expiration_review_time_unavailable"
+    return
+   }
+   out.NTDSExpirationReviewUTC=now.UTC().Format(time.RFC3339Nano)
+   if !now.Before(i.ExpirationUTC){
+    out.NTDSExpirationState="inferred_expired_semantics_unverified"
+   }else{
+    out.NTDSExpirationState="inferred_future_expiration_semantics_unverified"
+   }
+  }
+ default:
+  out.NTDSExpirationState="expiration_getter_unavailable"
+ }
+}
+
+func reviewADSavedRequester(m adRecoveryManifest,metadata *adCoverageMetadata,open adStageStreamOpener,examine func([]byte)([]ad.SavedVSSComponent,error),now time.Time)(out ADRequesterReview,err error){
  if open==nil||examine==nil{return out,fmt.Errorf("saved requester review requires authenticated range")}
  var inventory ADSnapshotInventory
  if err:=json.Unmarshal(metadata.values["snapshot_inventory"],&inventory);err!=nil{return out,err}
@@ -101,7 +157,7 @@ func reviewADSavedRequester(m adRecoveryManifest,metadata *adCoverageMetadata,op
  if readErr!=nil||closeErr!=nil||uint64(len(raw))!=entry.Length||digest(raw)!=entry.SHA256{return out,fmt.Errorf("saved requester range verification failed")}
  rows,err:=examine(raw)
  if err!=nil{return out,err}
- out,err=assessADSavedRequester(inventory.Preview.Boundary.Candidate.Selection,rows)
+ out,err=assessADSavedRequester(inventory.Preview.Boundary.Candidate.Selection,rows,now)
  if err!=nil{return out,err}
  out.DocumentSHA256=entry.SHA256
  return out,nil

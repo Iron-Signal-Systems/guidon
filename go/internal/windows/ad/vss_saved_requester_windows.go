@@ -33,6 +33,8 @@ type SavedVSSComponent struct {
  BackupMetadataHRESULT string
  // Explicit lab diagnostic only; never emitted by the normal verifier.
  NTDSMetadataSample string `json:",omitempty"`
+ // Parsed privately; requester selection must be independently matched before reporting.
+ NTDSInterpretation NTDSMetadataInterpretation `json:"-"`
 }
 
 // ExamineStoredVSSRequester loads only a previously authenticated BCD
@@ -48,7 +50,8 @@ func ExamineStoredVSSRequester(raw []byte)([]SavedVSSComponent,error){
 
 // ExamineStoredVSSRequesterExpirationSample is an opt-in format diagnostic.
 // Only the NTDS database component's bounded printable metadata is returned.
-// This does not interpret the timestamp or establish restore eligibility.
+// Both entry points privately interpret the observed grammar; this opt-in
+// additionally exposes a bounded sample and never establishes eligibility.
 func ExamineStoredVSSRequesterExpirationSample(raw []byte)([]SavedVSSComponent,error){
  return examineStoredVSSRequester(raw,true)
 }
@@ -128,7 +131,7 @@ func readSavedWriterComponents(backup *vssInterface,index uint32,length,free *sy
   hr,_,_=syscall.SyscallN(w.methods[2],uintptr(unsafe.Pointer(w)),uintptr(i),uintptr(unsafe.Pointer(&c)))
   if err:=vssOK("GetComponent",hr);err!=nil{return nil,err}
   if c==nil||c.vtable==nil{return nil,fmt.Errorf("null saved component")}
-  row,err:=readSavedComponent(c,length,free,budget,includeSample&&vssGUID(writer)==adNTDSWriterID)
+  row,err:=readSavedComponent(c,length,free,budget,vssGUID(writer)==adNTDSWriterID,includeSample)
   c.release()
   if err!=nil{return nil,err}
   row.WriterID=vssGUID(writer);row.InstanceID=vssGUID(instance)
@@ -137,7 +140,7 @@ func readSavedWriterComponents(backup *vssInterface,index uint32,length,free *sy
  return out,nil
 }
 
-func readSavedComponent(c *vssInterface,length,free *syscall.LazyProc,budget *vssMetadataBudget,includeSample bool)(out SavedVSSComponent,err error){
+func readSavedComponent(c *vssInterface,length,free *syscall.LazyProc,budget *vssMetadataBudget,isNTDSWriter,includeSample bool)(out SavedVSSComponent,err error){
  out.LogicalPath,err=getVSSBSTR(c,3,"GetLogicalPath",length,free,budget,false)
  if err!=nil{return out,err}
  out.Name,err=getVSSBSTR(c,5,"GetComponentName",length,free,budget,true)
@@ -169,8 +172,11 @@ func readSavedComponent(c *vssInterface,length,free *syscall.LazyProc,budget *vs
   out.BackupMetadataUnits=uint32(n)
   out.BackupMetadataSHA256=fmt.Sprintf("sha256:%x",sha256.Sum256(raw))
   out.BackupMetadataState="present_opaque_format_unverified"
-  if includeSample&&out.Type==1&&out.Name=="ntds"{
-   out.NTDSMetadataSample=boundedNTDSMetadataSample(unsafe.Slice(b,int(n)))
+  if isNTDSWriter&&out.Type==1&&out.Name=="ntds"{
+   // The caller permits interpretation only for the exact NTDS writer.
+   // The diagnostic sample is independently opt-in; it is not needed for parsing.
+   out.NTDSInterpretation=interpretNTDSBackupMetadata(unsafe.Slice(b,int(n)))
+   if includeSample{out.NTDSMetadataSample=boundedNTDSMetadataSample(unsafe.Slice(b,int(n)))}
   }
  default:
   out.BackupMetadataState="native_getter_not_available"

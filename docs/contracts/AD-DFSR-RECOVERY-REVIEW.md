@@ -46,11 +46,69 @@ AD system-state recovery in an isolated recovery environment.
    restored for the specifically approved recovery profile. No general
    exception to the current held-junction rule is authorized.
 
+
+## NTDS expiration observation and interpretation
+
+On the Server 2016 DC16 lab capture candidate, AdminBox authenticated
+the existing package and retrieved the native NTDS database component
+metadata with `IVssComponent::GetBackupMetadata`. The captured metadata
+was 46 UTF-16 units with SHA-256
+`43f8e2d66927f028553c54f27da07c4ed562b06b32731823fe07780719812251`.
+The opt-in diagnostic returned `ExpirationTime=13457314957;WriterlessRestore=Y`.
+
+The receipt digest was independently matched and a subsequent read-only
+LDAP query observed an explicit 180-day tombstone lifetime. Interpreting
+the numeric value as seconds since 1601-01-01 UTC yields the following
+correlation (UTC):
+
+| Observation | Timestamp |
+| --- | --- |
+| Operation UUIDv7 time | 2026-12-14T23:02:12.728Z |
+| Inferred capture (expiration minus observed lifetime) | 2026-12-14T23:02:37Z |
+| Authenticated receipt creation | 2026-12-14T23:02:52.8603777Z |
+| Inferred expiration | 2027-06-12T23:02:37Z |
+
+The inferred capture is 24.272 seconds after the operation UUID time
+and before receipt creation. This corroborates the format on one lab
+capture, not Microsoft's private serialization contract, capture-time
+tombstone policy, the source clock, or behavior on other Windows builds.
+Microsoft documents the [NTDS expiration requirement](https://learn.microsoft.com/windows/win32/vss/in-box-vss-writers)
+and [tombstone lifetime attribute](https://learn.microsoft.com/windows/win32/adschema/a-tombstonelifetime),
+but does not specify this string encoding in those references.
+
+The requester review retains native HRESULT, UTF-16 length and digest,
+matches the exact captured selection, then interprets only the unique
+NTDS writer / database component named `ntds` (type 1). The bounded grammar
+requires canonical positive decimal seconds, the exact field order, and
+a single `Y` or `N` flag; extra, malformed, out-of-range, or unrecognized
+contents provide no interpretation. Field extraction is in memory;
+normal review does not emit the original string. Inferred UTC is compared
+against the supplied review time; equality is inferred expired. The flag
+is reported literally and never used to waive writer or recovery policy.
+All parsed values remain semantics-unverified, including inferred future
+expiration. Missing, unavailable, mismatched, and malformed metadata must
+never become a positive eligibility decision.
+
+| Report field | Meaning |
+| --- | --- |
+| NTDSExpirationState | Explicit selection, getter, parsing or inferred clock-comparison state |
+| NTDSExpirationFormatState | Observed grammar interpretation unverified, or unrecognized/malformed |
+| NTDSInferredExpirationUTC | Inferred UTC timestamp, only for recognized grammar and matched identity |
+| NTDSExpirationReviewUTC | Supplied review clock, not independently attested |
+| NTDSWriterlessRestoreFlag | Literal flag, not permission to restore |
+
+The interpretation is report-only. No capture scope, BackupComplete
+state, DFSR hold, system-state gate, or live restoration authority changes.
+Further independent evidence on supported Windows versions and restore
+behavior is required before any recovery eligibility rule is introduced.
+
 ## Code map
 
 - ad_restore_range.go: verified random access to encrypted object ranges.
 - ad_restore_preflight_windows.go: read-only tree, stream and junction census.
 - ad_restore_junction_metadata_windows.go: bounded security/reparse parsing.
+- ad/ntds_expiration_windows.go: bounded observed-grammar interpretation.
+- ad_restore_requester_review_windows.go: matched requester evidence and inferred expiration review.
 - ad_restore_stage_plan_windows.go and ad_restore_stage_windows.go: ordered
   native staging; unresolved private links block complete execution.
 

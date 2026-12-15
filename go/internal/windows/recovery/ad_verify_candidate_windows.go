@@ -151,11 +151,8 @@ func VerifyADCandidatePackage(q ADCandidateVerificationRequest,now time.Time)(ou
   if q.ReviewRequester{
    examine:=ad.ExamineStoredVSSRequester
    if q.ShowNTDSMetadataSample{examine=ad.ExamineStoredVSSRequesterExpirationSample}
-   review,err:=reviewADSavedRequester(m,&metadata,session.open,examine)
+   review,err:=reviewADSavedRequester(m,&metadata,session.open,examine,now)
    if err!=nil{return out,err}
-   if !review.SelectionMatches{
-    for i:=range review.Components{review.Components[i].NTDSMetadataSample=""}
-   }
    requesterReview=&review
   }
   v=adPackageVerification{m.OperationID,q.ReceiptSHA256,len(m.Entries),m.DataBytes,"package_bytes_verified_coverage_unverified"}
