@@ -52,6 +52,7 @@ func verifyADCandidate(args []string)int{
 	f.StringVar(&q.RecipientPin,"recipient-pin","","independent recipient pin")
 	f.BoolVar(&q.ReviewCoverage,"review-coverage",false,"recompute authenticated snapshot inventory and component accounting")
 	f.BoolVar(&q.RestorePreflight,"restore-preflight",false,"read-only authenticated native stream and staging plan review")
+	f.BoolVar(&q.ReviewWriterContracts,"review-writer-contracts",false,"examine authenticated saved VSS writer documents without writer events")
 	if err:=f.Parse(args);err!=nil||f.NArg()!=0{return 2}
 	out,err:=recovery.VerifyADCandidatePackage(q,time.Now().UTC())
 	if err!=nil{fmt.Fprintln(os.Stderr,err);return 1}
