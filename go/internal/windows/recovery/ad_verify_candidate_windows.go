@@ -14,6 +14,8 @@ import (
  "path/filepath"
  "syscall"
  "time"
+
+ "github.com/Iron-Signal-Systems/guidon/go/internal/windows/ad"
 )
 
 // ADCandidateVerificationRequest contains independently obtained identities.
@@ -25,6 +27,7 @@ type ADCandidateVerificationRequest struct {
  ProducerPublicPath, ProducerPin, RecipientPrivatePath, RecipientPin string
  ReviewCoverage bool
  RestorePreflight bool
+ ReviewWriterContracts bool
 }
 
 type ADCandidateVerificationResult struct {
@@ -36,6 +39,7 @@ type ADCandidateVerificationResult struct {
  State string
  Coverage *ADCandidateCoverageReview `json:",omitempty"`
  RestorePlan *ADRestorePreflight `json:",omitempty"`
+ WriterReview *ADWriterRestoreReview `json:",omitempty"`
 }
 
 // Read only a bounded regular key file. The caller must use independent
@@ -80,7 +84,7 @@ func VerifyADCandidatePackage(q ADCandidateVerificationRequest,now time.Time)(ou
  if _,err:=adEnvelopeRecipient(der,q.RecipientPin);err!=nil{return out,err}
  h,err:=openADLocalDirectory(q.Directory)
  if err!=nil{return out,err}
- defer func(){err=errors.Join(err,syscall.CloseHandle(h));if err!=nil{out.State="package_verification_failed";out.Coverage=nil;out.RestorePlan=nil}}()
+ defer func(){err=errors.Join(err,syscall.CloseHandle(h));if err!=nil{out.State="package_verification_failed";out.Coverage=nil;out.RestorePlan=nil;out.WriterReview=nil}}()
  names:=[]string{adLocalDataName,adLocalManifestName,adLocalReceiptName,adLocalSignatureName,adLocalCommitName}
  if err:=checkADLocalNames(q.Directory,names...);err!=nil{return out,err}
  var held []adLocalHeldFile
@@ -109,17 +113,19 @@ func VerifyADCandidatePackage(q ADCandidateVerificationRequest,now time.Time)(ou
  manifest,err:=open(adLocalManifestName,r.ManifestCipherBytes);if err!=nil{return out,err}
  var coverage *ADCandidateCoverageReview
  var preflight *ADRestorePreflight
+ var writerReview *ADWriterRestoreReview
  var metadata adCoverageMetadata
  var streams adRestoreStreamReview
  defer metadata.clear()
  defer streams.abort()
  var v adPackageVerification
- if q.RestorePreflight{
+ if q.RestorePreflight||q.ReviewWriterContracts{
   // Retain the same immutable native read handles for full verification
   // and subsequent exact junction range reads. No second full data pass.
   session,err:=openADVerifiedRestoreRanges(data.file,manifest.file,int64(r.DataCipherBytes),int64(r.ManifestCipherBytes),receipt,sig,ed25519.PublicKey(pub),q.ProducerPin,q.ReceiptSHA256,private,now,func(e adManifestEntry,p []byte)error{
    if err:=metadata.consume(e,p);err!=nil{return err}
-   return streams.consume(e,p)
+   if q.RestorePreflight{return streams.consume(e,p)}
+   return nil
   })
   if err!=nil{return out,err}
   defer session.close()
@@ -127,9 +133,16 @@ func VerifyADCandidatePackage(q ADCandidateVerificationRequest,now time.Time)(ou
   review,err:=metadata.review(m)
   if err!=nil{return out,err}
   coverage=&review
-  plan,err:=buildADRestorePreflight(m,&metadata,&streams,session.open)
-  if err!=nil{return out,err}
-  preflight=&plan
+  if q.RestorePreflight{
+   plan,err:=buildADRestorePreflight(m,&metadata,&streams,session.open)
+   if err!=nil{return out,err}
+   preflight=&plan
+  }
+  if q.ReviewWriterContracts{
+   review,err:=reviewADSavedWriterContracts(m,&metadata,session.open,ad.ExamineStoredVSSWriter)
+   if err!=nil{return out,err}
+   writerReview=&review
+  }
   v=adPackageVerification{m.OperationID,q.ReceiptSHA256,len(m.Entries),m.DataBytes,"package_bytes_verified_coverage_unverified"}
  }else{
   var observe func(adManifestEntry,[]byte)error
@@ -152,5 +165,5 @@ func VerifyADCandidatePackage(q ADCandidateVerificationRequest,now time.Time)(ou
   if !stableIntegrityIdentity(f.info,after){return out,fmt.Errorf("held verification member changed")}
  }
  if err:=checkADLocalNames(q.Directory,names...);err!=nil{return out,err}
- return ADCandidateVerificationResult{v.OperationID,v.ReceiptSHA256,q.CommitSHA256,v.EntryCount,v.PlaintextBytes,v.State,coverage,preflight},nil
+ return ADCandidateVerificationResult{v.OperationID,v.ReceiptSHA256,q.CommitSHA256,v.EntryCount,v.PlaintextBytes,v.State,coverage,preflight,writerReview},nil
 }
