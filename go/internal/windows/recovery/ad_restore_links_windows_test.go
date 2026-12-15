@@ -39,7 +39,8 @@ func TestADRestoreFileGroupPlan(t *testing.T){
  if _,err:=planADRestoreFileGroups([]adManifestEntry{a});err==nil{t.Fatal("partial source hard-link group accepted")}
  // Same file ID and serial on different canonical volumes are not links.
  a.LinkCount=1;b.LinkCount=1
- b.Source="\\\\?\\Volume{11111111-1111-4111-8111-111111111111}\\Other\\b.txt"
+ b.Source="\\\\?\\Volume{22222222-2222-4222-8222-222222222222}\\Other\\b.txt"
+ if a.Source[:49]==b.Source[:49]{t.Fatal("cross-volume fixture must use distinct source volumes")}
  groups,err=planADRestoreFileGroups([]adManifestEntry{a,b})
  if err!=nil||len(groups)!=2{t.Fatalf("cross-volume IDs merged: %v",err)}
 }
