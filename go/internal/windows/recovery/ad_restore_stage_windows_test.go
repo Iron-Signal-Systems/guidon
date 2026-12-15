@@ -5,6 +5,12 @@ package recovery
 
 import (
  "bytes"
+ "crypto/ed25519"
+ "crypto/rand"
+ "crypto/rsa"
+ "crypto/x509"
+ "encoding/json"
+ "time"
  "fmt"
  "io"
  "os"
@@ -95,16 +101,32 @@ func TestADNativeRestoreStaging(t *testing.T){
   j:=ADJunctionObservation{Path:nativeRoot+"\\sysvol\\example.test",Tag:adMountPointTag,SubstituteName:names.substitute,PrintName:names.print,TargetPath:target,
    Role:"sysvol_domain_alias",State:"alias_relationship_candidate_preserve_metadata"}
   inventory:=ADSnapshotInventory{Preview:ADFilePreview{Boundary:ADRecoveryBoundaryObservation{Candidate:c},Junctions:[]ADJunctionObservation{j}}}
-  open:=func(e adManifestEntry)(io.ReadCloser,error){
-   b,ok:=streams[e.Source]
-   if !ok{return nil,fmt.Errorf("unknown synthetic range")}
-   return io.NopCloser(bytes.NewReader(b)),nil
+  // Produce actual signed encrypted envelopes in memory. Reverse
+  // the capture entry order to exercise authenticated seeking in the
+  // coordinator's independent parent-first restore order.
+  session,err:=encryptADStageFixture(entries,streams,inventory)
+  if err!=nil{return err}
+  defer session.close()
+  entries=session.manifest.Entries
+  for _,e:=range entries{
+   if e.Kind!="snapshot_inventory"{continue}
+   r,err:=session.open(e)
+   if err!=nil{return err}
+   b,err:=io.ReadAll(io.LimitReader(r,adManifestMaxBytes+1))
+   closeErr:=r.Close()
+   if err!=nil{return err}
+   if closeErr!=nil{clear(b);return closeErr}
+   err=json.Unmarshal(b,&inventory);clear(b)
+   if err!=nil{return err}
   }
+  open:=session.open
   // A held private target must refuse before the destination is created.
   held:=j;held.Path=nativeRoot+"\\domain\\DfsrPrivate";held.Role="dfsr_private_link";held.State="writer_private_state_review_required"
   blockedInventory:=inventory
   blockedInventory.Preview.Junctions=append([]ADJunctionObservation{j},held)
-  heldEntry:=entries[len(entries)-1];heldEntry.Source=held.Path
+  var heldEntry adManifestEntry
+  for _,e:=range entries{if e.Kind=="reparse"{heldEntry=e;break}}
+  heldEntry.Source=held.Path
   blockedEntries:=append(append([]adManifestEntry(nil),entries...),heldEntry)
   blockedPath:=filepath.Join(base,"held")
   if _,err:=executeADStagePlan(blockedPath,blockedEntries,blockedInventory,open);err==nil{return fmt.Errorf("held private target accepted")}
@@ -121,5 +143,39 @@ func TestADNativeRestoreStaging(t *testing.T){
  if err!=nil||!bytes.Equal(got,bytes.Repeat([]byte("synthetic staged data"),40000)){t.Fatal("staged junction data mismatch",err)}
  got,err=os.ReadFile(filepath.Join(destTree,"domain","file.txt")+":guidon-test")
  if err!=nil||string(got)!="synthetic alternate data"{t.Fatal("staged alternate stream mismatch",err)}
- t.Logf("STAGING_FIXTURE_PASS files=%d directories=%d scaffolds=%d aliases=%d junctions=%d",result.Files,result.Directories,result.Scaffolds,result.Aliases,result.Junctions)
+ t.Logf("ENCRYPTED_STAGING_FIXTURE_PASS files=%d directories=%d scaffolds=%d aliases=%d junctions=%d",result.Files,result.Directories,result.Scaffolds,result.Aliases,result.Junctions)
+}
+
+ // The only plaintext here is synthetic fixture data. Use the same
+ // package writer, recipient wrapping, producer signature and full
+ // verification as the real capture path; no plaintext spool files.
+func encryptADStageFixture(entries []adManifestEntry,streams map[string][]byte,inventory ADSnapshotInventory)(*adVerifiedRestoreRanges,error){
+ key,err:=rsa.GenerateKey(rand.Reader,3072)
+ if err!=nil{return nil,err}
+ der,err:=x509.MarshalPKIXPublicKey(&key.PublicKey)
+ if err!=nil{return nil,err}
+ pub,priv,err:=ed25519.GenerateKey(rand.Reader)
+ if err!=nil{return nil,err}
+ defer clear(priv)
+ m:=testADRecoveryManifest()
+ m.Entries=nil;m.DataBytes=0;m.DataSHA256=""
+ var data,manifest bytes.Buffer
+ w,err:=newADPackageWriter(&data,m,der,digest(der),8<<20)
+ if err!=nil{return nil,err}
+ defer w.abort()
+ b,err:=json.Marshal(inventory)
+ if err!=nil{return nil,err}
+ defer clear(b)
+ if err:=w.addMetadata("snapshot_inventory","snapshot_inventory",b);err!=nil{return nil,err}
+ for i:=len(entries)-1;i>=0;i--{
+  e:=entries[i]
+  e.Offset=0;e.Length=0;e.SHA256="";e.Declarations=[]uint32{0}
+  if err:=w.add(e.Kind,e.Source,func(dst io.Writer)(adManifestEntry,error){
+   return e,adEnvelopeWrite(dst,streams[e.Source])
+  });err!=nil{return nil,err}
+ }
+ now:=time.Now().UTC()
+ receipt,sig,err:=w.finish(&manifest,priv,digest(pub),digest([]byte("job pin")),digest([]byte("approval pin")),"019b0000-0000-7000-8000-000000000002",now)
+ if err!=nil{return nil,err}
+ return openADVerifiedRestoreRanges(bytes.NewReader(data.Bytes()),bytes.NewReader(manifest.Bytes()),int64(data.Len()),int64(manifest.Len()),receipt,sig,pub,digest(pub),digest(receipt),key,now,nil)
 }
