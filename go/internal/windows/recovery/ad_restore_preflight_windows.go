@@ -23,6 +23,8 @@ type ADRestorePreflight struct {
  HardLinkAliases int
  MappedJunctions int
  HeldJunctions int
+ JunctionMetadataVerified int
+ JunctionMetadataBlocked int
  MetadataBlockedObjects int
  StreamObjects int
  StreamBlockedObjects int
@@ -134,7 +136,7 @@ func (s *adRestoreStreamReview) consume(e adManifestEntry,p []byte)error{
 // unsupported cases are reported instead of turning valid encrypted
 // package bytes into an integrity failure. A future staging coordinator
 // must use the same planners and independently validate held handles.
-func buildADRestorePreflight(m adRecoveryManifest,metadata *adCoverageMetadata,streams *adRestoreStreamReview)(out ADRestorePreflight,err error){
+func buildADRestorePreflight(m adRecoveryManifest,metadata *adCoverageMetadata,streams *adRestoreStreamReview,open adStageStreamOpener)(out ADRestorePreflight,err error){
  var inventory ADSnapshotInventory
  if err:=json.Unmarshal(metadata.values["snapshot_inventory"],&inventory);err!=nil{return out,fmt.Errorf("missing authenticated snapshot inventory")}
  out.State="restore_preflight_review_required"
@@ -158,16 +160,32 @@ func buildADRestorePreflight(m adRecoveryManifest,metadata *adCoverageMetadata,s
  }
  junctions,junctionErr:=planADRestoreJunctions(inventory,m.Entries)
  if junctionErr!=nil{out.Blockers=append(out.Blockers,"junction_mapping_requires_review")}else{
-  for _,j:=range junctions{if j.Held{out.HeldJunctions++}else{out.MappedJunctions++}}
+  observations:=map[string]ADJunctionObservation{}
+  entries:=map[string]adManifestEntry{}
+  for _,j:=range inventory.Preview.Junctions{observations[j.Path]=j}
+  for _,e:=range m.Entries{entries[e.Source]=e}
+  for _,j:=range junctions{
+   if j.Held{out.HeldJunctions++;continue}
+   out.MappedJunctions++
+   if open==nil{out.JunctionMetadataBlocked++;continue}
+   e:=entries[j.Source]
+   src,err:=open(e)
+   if err!=nil{return out,err}
+   parsed,parseErr:=readADRestoreJunctionMetadata(src,e,observations[j.Source])
+   closeErr:=src.Close()
+   clear(parsed.security)
+   if closeErr!=nil{return out,closeErr}
+   if parseErr!=nil{out.JunctionMetadataBlocked++;continue}
+   out.JunctionMetadataVerified++
+  }
  }
  if out.HeldJunctions!=0{out.Blockers=append(out.Blockers,"dfsr_private_target_not_established")}
  if streams.writer!=nil||streams.objects!=filesystem{return out,fmt.Errorf("incomplete native stream preflight")}
  out.StreamObjects=streams.objects;out.StreamBlockedObjects=streams.blocked
  out.StreamTypes=streams.types;out.UnsupportedStreamTypes=streams.unsupported
  if streams.blocked!=0{out.Blockers=append(out.Blockers,"native_stream_type_or_name_requires_additional_profile")}
- // The initial profile does not apply junction security/metadata or
- // authorize a restore. Keep these distinct from data accounting.
- if out.MappedJunctions!=0{out.Blockers=append(out.Blockers,"junction_security_and_metadata_integration_pending")}
+ // Source metadata compatibility is not destination restoration proof.
+ if out.JunctionMetadataBlocked!=0{out.Blockers=append(out.Blockers,"junction_security_or_metadata_requires_review")}
  sort.Strings(out.Blockers)
  if len(out.Blockers)==0{out.State="restore_preflight_accounted_execution_not_authorized"}
  return out,nil
