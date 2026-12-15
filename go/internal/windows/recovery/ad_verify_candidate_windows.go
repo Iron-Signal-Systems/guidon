@@ -108,33 +108,44 @@ func VerifyADCandidatePackage(q ADCandidateVerificationRequest,now time.Time)(ou
  data,err:=open(adLocalDataName,r.DataCipherBytes);if err!=nil{return out,err}
  manifest,err:=open(adLocalManifestName,r.ManifestCipherBytes);if err!=nil{return out,err}
  var coverage *ADCandidateCoverageReview
- var observe func(adManifestEntry,[]byte)error
- var finish func(adRecoveryManifest)error
- var metadata adCoverageMetadata
  var preflight *ADRestorePreflight
+ var metadata adCoverageMetadata
  var streams adRestoreStreamReview
  defer metadata.clear()
  defer streams.abort()
- if q.ReviewCoverage||q.RestorePreflight{
-  observe=func(e adManifestEntry,p []byte)error{
+ var v adPackageVerification
+ if q.RestorePreflight{
+  // Retain the same immutable native read handles for full verification
+  // and subsequent exact junction range reads. No second full data pass.
+  session,err:=openADVerifiedRestoreRanges(data.file,manifest.file,int64(r.DataCipherBytes),int64(r.ManifestCipherBytes),receipt,sig,ed25519.PublicKey(pub),q.ProducerPin,q.ReceiptSHA256,private,now,func(e adManifestEntry,p []byte)error{
    if err:=metadata.consume(e,p);err!=nil{return err}
-   if q.RestorePreflight{return streams.consume(e,p)}
-   return nil
-  }
-  finish=func(m adRecoveryManifest)error{
-   review,err:=metadata.review(m)
-   if err!=nil{return err}
-   coverage=&review
-   if q.RestorePreflight{
-    plan,err:=buildADRestorePreflight(m,&metadata,&streams)
+   return streams.consume(e,p)
+  })
+  if err!=nil{return out,err}
+  defer session.close()
+  m:=session.manifest
+  review,err:=metadata.review(m)
+  if err!=nil{return out,err}
+  coverage=&review
+  plan,err:=buildADRestorePreflight(m,&metadata,&streams,session.open)
+  if err!=nil{return out,err}
+  preflight=&plan
+  v=adPackageVerification{m.OperationID,q.ReceiptSHA256,len(m.Entries),m.DataBytes,"package_bytes_verified_coverage_unverified"}
+ }else{
+  var observe func(adManifestEntry,[]byte)error
+  var finish func(adRecoveryManifest)error
+  if q.ReviewCoverage{
+   observe=metadata.consume
+   finish=func(m adRecoveryManifest)error{
+    review,err:=metadata.review(m)
     if err!=nil{return err}
-    preflight=&plan
+    coverage=&review
+    return nil
    }
-   return nil
   }
+  v,err=verifyADPackageWithMetadata(data.file,manifest.file,receipt,sig,ed25519.PublicKey(pub),q.ProducerPin,q.ReceiptSHA256,private,now,observe,finish)
+  if err!=nil{return out,err}
  }
- v,err:=verifyADPackageWithMetadata(data.file,manifest.file,receipt,sig,ed25519.PublicKey(pub),q.ProducerPin,q.ReceiptSHA256,private,now,observe,finish)
- if err!=nil{return out,err}
  for _,f:=range held{
   var after syscall.ByHandleFileInformation
   if err:=syscall.GetFileInformationByHandle(syscall.Handle(f.file.Fd()),&after);err!=nil{return out,err}
