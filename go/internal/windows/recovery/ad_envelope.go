@@ -186,6 +186,45 @@ func (w *adEnvelopeWriter) finish()(out adEnvelopeEvidence,err error){
 	return adEnvelopeEvidence{adEnvelopeProfile,w.pin,w.binding,fmt.Sprintf("sha256:%x",w.plainHash.Sum(nil)),w.total,"encrypted_bytes_written_durability_unverified"},nil
 }
 
+// Shared authenticated-envelope header decoder. Frame authentication remains
+// mandatory; opening a header by itself is not package verification.
+type adEnvelopeReadHeader struct {
+ aead cipher.AEAD
+ headerHash [32]byte
+ prefix [4]byte
+ bytes int64
+}
+func readADEnvelopeHeader(src io.Reader,private *rsa.PrivateKey,pin,binding string)(result adEnvelopeReadHeader,err error){
+ if src==nil||private==nil{return result,fmt.Errorf("invalid envelope header inputs")}
+	if err:=private.Validate();err!=nil{return result,err}
+	der,err:=x509.MarshalPKIXPublicKey(&private.PublicKey)
+	if err!=nil{return result,err}
+	if _,err:=adEnvelopeRecipient(der,pin);err!=nil{return result,err}
+	bind,err:=adEnvelopeDigestBytes(binding)
+	if err!=nil{return result,err}
+	keyPin,err:=adEnvelopeDigestBytes(pin)
+	if err!=nil{return result,err}
+	header:=make([]byte,adEnvelopeHeaderBytes)
+	if _,err:=io.ReadFull(src,header);err!=nil{return result,err}
+	if string(header[:8])!=adEnvelopeMagic||!bytes.Equal(header[8:40],bind)||!bytes.Equal(header[40:72],keyPin){
+		return result,fmt.Errorf("recovery envelope identity mismatch")
+	}
+	n:=int(binary.BigEndian.Uint16(header[76:]))
+	if n!=private.Size(){return result,fmt.Errorf("wrapped key size mismatch")}
+	wrapped:=make([]byte,n)
+	if _,err:=io.ReadFull(src,wrapped);err!=nil{return result,err}
+	key,err:=rsa.DecryptOAEP(sha256.New(),rand.Reader,private,wrapped,header[:76])
+	if err!=nil{return result,err}
+	defer clear(key)
+	if len(key)!=32{return result,fmt.Errorf("unexpected recovery data key length")}
+	aead,err:=adEnvelopeAEAD(key)
+	if err!=nil{return result,err}
+	headerHash:=sha256.Sum256(append(header,wrapped...))
+	var prefix [4]byte
+	copy(prefix[:],header[72:76])
+ return adEnvelopeReadHeader{aead,headerHash,prefix,int64(adEnvelopeHeaderBytes+n)},nil
+}
+
 // verifyADEnvelope independently authenticates every frame and the exact
 // terminal/EOF. No plaintext is returned, logged or written to disk.
 // A successful check proves only envelope integrity under this recipient;
@@ -198,32 +237,9 @@ func verifyADEnvelope(src io.Reader,private *rsa.PrivateKey,pin,binding string,l
 // not publish anything until the terminal frame and exact EOF are verified.
 func inspectADEnvelope(src io.Reader,private *rsa.PrivateKey,pin,binding string,limit uint64,consume func([]byte)error)(out adEnvelopeEvidence,err error){
 	if src==nil||private==nil||limit==0||limit>adEnvelopeMaxBytes{return out,fmt.Errorf("invalid envelope verification inputs")}
-	if err:=private.Validate();err!=nil{return out,err}
-	der,err:=x509.MarshalPKIXPublicKey(&private.PublicKey)
+	h,err:=readADEnvelopeHeader(src,private,pin,binding)
 	if err!=nil{return out,err}
-	if _,err:=adEnvelopeRecipient(der,pin);err!=nil{return out,err}
-	bind,err:=adEnvelopeDigestBytes(binding)
-	if err!=nil{return out,err}
-	keyPin,err:=adEnvelopeDigestBytes(pin)
-	if err!=nil{return out,err}
-	header:=make([]byte,adEnvelopeHeaderBytes)
-	if _,err:=io.ReadFull(src,header);err!=nil{return out,err}
-	if string(header[:8])!=adEnvelopeMagic||!bytes.Equal(header[8:40],bind)||!bytes.Equal(header[40:72],keyPin){
-		return out,fmt.Errorf("recovery envelope identity mismatch")
-	}
-	n:=int(binary.BigEndian.Uint16(header[76:]))
-	if n!=private.Size(){return out,fmt.Errorf("wrapped key size mismatch")}
-	wrapped:=make([]byte,n)
-	if _,err:=io.ReadFull(src,wrapped);err!=nil{return out,err}
-	key,err:=rsa.DecryptOAEP(sha256.New(),rand.Reader,private,wrapped,header[:76])
-	if err!=nil{return out,err}
-	defer clear(key)
-	if len(key)!=32{return out,fmt.Errorf("unexpected recovery data key length")}
-	aead,err:=adEnvelopeAEAD(key)
-	if err!=nil{return out,err}
-	headerHash:=sha256.Sum256(append(header,wrapped...))
-	var prefix [4]byte
-	copy(prefix[:],header[72:76])
+	aead,headerHash,prefix:=h.aead,h.headerHash,h.prefix
 	hash:=sha256.New()
 	buf:=make([]byte,adEnvelopeChunk+aead.Overhead())
 	defer clear(buf)
