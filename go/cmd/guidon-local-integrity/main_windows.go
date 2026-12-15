@@ -54,6 +54,7 @@ func verifyADCandidate(args []string)int{
 	f.BoolVar(&q.RestorePreflight,"restore-preflight",false,"read-only authenticated native stream and staging plan review")
 	f.BoolVar(&q.ReviewWriterContracts,"review-writer-contracts",false,"examine authenticated saved VSS writer documents without writer events")
 	f.BoolVar(&q.ReviewRequester,"review-requester",false,"inspect authenticated saved requester component selection and metadata")
+	f.BoolVar(&q.ShowNTDSMetadataSample,"show-ntds-metadata-sample",false,"explicit lab diagnostic: show bounded NTDS metadata only with requester review")
 	if err:=f.Parse(args);err!=nil||f.NArg()!=0{return 2}
 	out,err:=recovery.VerifyADCandidatePackage(q,time.Now().UTC())
 	if err!=nil{fmt.Fprintln(os.Stderr,err);return 1}
