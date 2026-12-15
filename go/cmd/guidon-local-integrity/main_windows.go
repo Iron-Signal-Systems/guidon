@@ -53,6 +53,7 @@ func verifyADCandidate(args []string)int{
 	f.BoolVar(&q.ReviewCoverage,"review-coverage",false,"recompute authenticated snapshot inventory and component accounting")
 	f.BoolVar(&q.RestorePreflight,"restore-preflight",false,"read-only authenticated native stream and staging plan review")
 	f.BoolVar(&q.ReviewWriterContracts,"review-writer-contracts",false,"examine authenticated saved VSS writer documents without writer events")
+	f.BoolVar(&q.ReviewRequester,"review-requester",false,"inspect authenticated saved requester component selection and metadata")
 	if err:=f.Parse(args);err!=nil||f.NArg()!=0{return 2}
 	out,err:=recovery.VerifyADCandidatePackage(q,time.Now().UTC())
 	if err!=nil{fmt.Fprintln(os.Stderr,err);return 1}
