@@ -1,0 +1,178 @@
+// Copyright (c) 2026 John Joseph Wood. All rights reserved.
+// Use governed by the repository LICENSE.
+
+package recovery
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"syscall"
+	"testing"
+	"unsafe"
+)
+
+// This initial restore-side acceptance is intentionally test-only. It
+// handles small synthetic objects in a newly created temporary directory.
+// No production restore command, AD package reader, live destination,
+// account-right assignment or service configuration is exposed.
+//
+// The existing disposable read thread enables backup/security rights.
+// For this test only, enable the already assigned restore right on that
+// same temporary impersonation token. The primary token is not changed.
+func enableADFixtureRestorePrivilege() error {
+	var token syscall.Token
+	open := registryAPI.NewProc("OpenThreadToken")
+	rc, _, e := open.Call(^uintptr(1), syscall.TOKEN_QUERY|syscall.TOKEN_ADJUST_PRIVILEGES, 1, uintptr(unsafe.Pointer(&token)))
+	if rc == 0 {
+		return fmt.Errorf("open fixture restore token: %w", e)
+	}
+	defer token.Close()
+	name, err := syscall.UTF16PtrFromString("SeRestorePrivilege")
+	if err != nil {
+		return err
+	}
+	var p struct {
+		Count uint32
+		Entry tokenPrivilege
+	}
+	p.Count = 1
+	rc, _, e = registryAPI.NewProc("LookupPrivilegeValueW").Call(0, uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(&p.Entry)))
+	if rc == 0 {
+		return fmt.Errorf("lookup existing restore privilege: %w", e)
+	}
+	p.Entry.Attributes = 2 // SE_PRIVILEGE_ENABLED
+	rc, _, e = registryAPI.NewProc("AdjustTokenPrivileges").Call(uintptr(token), 0, uintptr(unsafe.Pointer(&p)), 0, 0, 0)
+	if rc == 0 || e != syscall.Errno(0) {
+		return fmt.Errorf("enable existing fixture restore privilege: %w", e)
+	}
+	return nil
+}
+
+// BackupWrite consumes WIN32_STREAM_ID headers and bodies produced by
+// BackupRead. Use a synchronous handle and process security streams.
+// https://learn.microsoft.com/windows/win32/api/winbase/nf-winbase-backupwrite
+// This small fixture is written in one call; a production streaming
+// writer must separately establish chunking and failure semantics.
+func writeADFixtureBackup(h syscall.Handle, raw []byte) (err error) {
+	if len(raw) <= 24 || len(raw) > adBackupBufferBytes {
+		return fmt.Errorf("fixture backup stream outside single-buffer bounds")
+	}
+	proc := kernel.NewProc("BackupWrite")
+	if err := proc.Find(); err != nil {
+		return err
+	}
+	var context uintptr
+	var written uint32
+	defer func() {
+		var n uint32
+		rc, _, e := proc.Call(uintptr(h), 0, 0, uintptr(unsafe.Pointer(&n)), 1, 1, uintptr(unsafe.Pointer(&context)))
+		if rc == 0 {
+			err = errors.Join(err, fmt.Errorf("release BackupWrite context: %w", e))
+		}
+	}()
+	rc, _, e := proc.Call(uintptr(h), uintptr(unsafe.Pointer(&raw[0])), uintptr(len(raw)), uintptr(unsafe.Pointer(&written)), 0, 1, uintptr(unsafe.Pointer(&context)))
+	if rc == 0 {
+		return fmt.Errorf("fixture BackupWrite: %w", e)
+	}
+	if written != uint32(len(raw)) {
+		return fmt.Errorf("fixture BackupWrite incomplete: %d of %d", written, len(raw))
+	}
+	return nil
+}
+
+func readADFixtureDescriptor(path string) (out []byte, err error) {
+	p, err := syscall.UTF16PtrFromString(path)
+	if err != nil {
+		return nil, err
+	}
+	h, err := syscall.CreateFile(p, 0x80000000|0x20000|0x01000000, syscall.FILE_SHARE_READ, nil, syscall.OPEN_EXISTING, syscall.FILE_FLAG_BACKUP_SEMANTICS|0x00200000, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, syscall.CloseHandle(h)) }()
+	return readADFullSecurityDescriptor(h)
+}
+
+func TestADNativeRestoreSyntheticFixtures(t *testing.T) {
+	if os.Getenv("GUIDON_AD_NATIVE_RESTORE_FIXTURES") != "1" {
+		t.Skip("explicit elevated native restore fixture acceptance required")
+	}
+	root := t.TempDir()
+	for _, fixture := range []struct {
+		name, kind, body, ads string
+	}{
+		{"file_with_ads", "file", "Guidon synthetic file data", "synthetic alternate data"},
+		{"empty_file", "file", "", ""},
+		{"directory_with_ads", "directory", "", "synthetic directory alternate data"},
+		{"empty_directory", "directory", "", ""},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			src := filepath.Join(root, fixture.name+"-source")
+			dst := filepath.Join(root, fixture.name+"-restored")
+			if fixture.kind == "directory" {
+				if err := os.Mkdir(src, 0700); err != nil { t.Fatal(err) }
+			} else {
+				if err := os.WriteFile(src, []byte(fixture.body), 0600); err != nil { t.Fatal(err) }
+			}
+			if fixture.ads != "" {
+				if err := os.WriteFile(src+":guidon-test", []byte(fixture.ads), 0600); err != nil { t.Fatal(err) }
+			}
+			var raw bytes.Buffer
+			defer func() { clear(raw.Bytes()) }()
+			var source, restored adCapturedObjectEvidence
+			err := withADReadToken(func() error {
+				if err := enableADFixtureRestorePrivilege(); err != nil { return err }
+				var err error
+				source, err = captureADBackupObjectAtPath(src, src, fixture.kind, &raw, 1<<20)
+				if err != nil { return err }
+				sourceSD, err := readADFixtureDescriptor(src)
+				if err != nil { return err }
+				defer clear(sourceSD)
+
+				// A new empty object is required. Never overwrite a file.
+				disposition := uint32(syscall.CREATE_NEW)
+				if fixture.kind == "directory" {
+					if err := os.Mkdir(dst, 0700); err != nil { return err }
+					disposition = syscall.OPEN_EXISTING
+				}
+				p, err := syscall.UTF16PtrFromString(dst)
+				if err != nil { return err }
+				// GENERIC_WRITE | WRITE_OWNER | WRITE_DAC | ACCESS_SYSTEM_SECURITY.
+				h, err := syscall.CreateFile(p, 0x40000000|0x80000|0x40000|0x01000000, 0, nil, disposition, syscall.FILE_FLAG_BACKUP_SEMANTICS|0x00200000, 0)
+				if err != nil { return err }
+				writeErr := writeADFixtureBackup(h, raw.Bytes())
+				if err := errors.Join(writeErr, syscall.CloseHandle(h)); err != nil { return err }
+
+				// Read back security and stream accounting independently.
+				restoredSD, err := readADFixtureDescriptor(dst)
+				if err != nil { return err }
+				defer clear(restoredSD)
+				if !bytes.Equal(sourceSD, restoredSD) {
+					return fmt.Errorf("fixture full security descriptor differs after restore")
+				}
+				var readback bytes.Buffer
+				defer func() { clear(readback.Bytes()) }()
+				restored, err = captureADBackupObjectAtPath(dst, dst, fixture.kind, &readback, 1<<20)
+				if err != nil { return err }
+				if restored.Streams.SecurityStreams != 1 || restored.SizeBytes != source.SizeBytes ||
+					restored.Streams.StreamCount != source.Streams.StreamCount {
+					return fmt.Errorf("restored object stream accounting mismatch")
+				}
+				return nil
+			})
+			if err != nil { t.Fatal(err) }
+			if fixture.kind == "file" {
+				body, err := os.ReadFile(dst)
+				if err != nil || string(body) != fixture.body { t.Fatal("restored primary data mismatch", err) }
+			}
+			if fixture.ads != "" {
+				body, err := os.ReadFile(dst+":guidon-test")
+				if err != nil || string(body) != fixture.ads { t.Fatal("restored alternate data mismatch", err) }
+			}
+			t.Logf("RESTORE_FIXTURE_PASS kind=%s streams=%d security=%d", fixture.kind, restored.Streams.StreamCount, restored.Streams.SecurityStreams)
+		})
+	}
+}
