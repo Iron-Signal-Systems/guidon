@@ -29,6 +29,7 @@ type ADCandidateVerificationRequest struct {
  RestorePreflight bool
  ReviewWriterContracts bool
  ReviewRequester bool
+ ShowNTDSMetadataSample bool
 }
 
 type ADCandidateVerificationResult struct {
@@ -64,6 +65,7 @@ func readADVerificationKey(path string,limit int64)([]byte,error){
 // range. Use existing native held-file read primitives to prevent writes
 // or deletion of members during inspection. This is byte integrity only.
 func VerifyADCandidatePackage(q ADCandidateVerificationRequest,now time.Time)(out ADCandidateVerificationResult,err error){
+ if q.ShowNTDSMetadataSample&&!q.ReviewRequester{return out,fmt.Errorf("NTDS metadata diagnostic requires requester review")}
  if !filepath.IsAbs(q.Directory)||filepath.Base(q.Directory)!="Guidon-AD-"+q.OperationID||
  !nonzeroUUID(q.OperationID,true)||!validDigest(q.CommitSHA256)||!validDigest(q.ReceiptSHA256)||
  !validDigest(q.ProducerPin)||!validDigest(q.RecipientPin)||q.ProducerPin==q.RecipientPin{
@@ -147,8 +149,13 @@ func VerifyADCandidatePackage(q ADCandidateVerificationRequest,now time.Time)(ou
    writerReview=&review
   }
   if q.ReviewRequester{
-   review,err:=reviewADSavedRequester(m,&metadata,session.open,ad.ExamineStoredVSSRequester)
+   examine:=ad.ExamineStoredVSSRequester
+   if q.ShowNTDSMetadataSample{examine=ad.ExamineStoredVSSRequesterExpirationSample}
+   review,err:=reviewADSavedRequester(m,&metadata,session.open,examine)
    if err!=nil{return out,err}
+   if !review.SelectionMatches{
+    for i:=range review.Components{review.Components[i].NTDSMetadataSample=""}
+   }
    requesterReview=&review
   }
   v=adPackageVerification{m.OperationID,q.ReceiptSHA256,len(m.Entries),m.DataBytes,"package_bytes_verified_coverage_unverified"}
