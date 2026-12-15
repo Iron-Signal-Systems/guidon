@@ -23,6 +23,7 @@ type ADCandidateVerificationRequest struct {
  Directory, OperationID, ReceiptSHA256, CommitSHA256 string
  JobSHA256, ApprovalSHA256, ProfileSHA256, ScopeSHA256, SnapshotSetID string
  ProducerPublicPath, ProducerPin, RecipientPrivatePath, RecipientPin string
+ ReviewCoverage bool
 }
 
 type ADCandidateVerificationResult struct {
@@ -32,6 +33,7 @@ type ADCandidateVerificationResult struct {
  EntryCount int
  PlaintextBytes uint64
  State string
+ Coverage *ADCandidateCoverageReview `json:",omitempty"`
 }
 
 // Read only a bounded regular key file. The caller must use independent
@@ -76,7 +78,7 @@ func VerifyADCandidatePackage(q ADCandidateVerificationRequest,now time.Time)(ou
  if _,err:=adEnvelopeRecipient(der,q.RecipientPin);err!=nil{return out,err}
  h,err:=openADLocalDirectory(q.Directory)
  if err!=nil{return out,err}
- defer func(){err=errors.Join(err,syscall.CloseHandle(h));if err!=nil{out.State="package_verification_failed"}}()
+ defer func(){err=errors.Join(err,syscall.CloseHandle(h));if err!=nil{out.State="package_verification_failed";out.Coverage=nil}}()
  names:=[]string{adLocalDataName,adLocalManifestName,adLocalReceiptName,adLocalSignatureName,adLocalCommitName}
  if err:=checkADLocalNames(q.Directory,names...);err!=nil{return out,err}
  var held []adLocalHeldFile
@@ -103,7 +105,21 @@ func VerifyADCandidatePackage(q ADCandidateVerificationRequest,now time.Time)(ou
  if r.OperationID!=q.OperationID||r.BindingSHA256!=binding||r.RecipientPin!=q.RecipientPin{return out,fmt.Errorf("independent capture binding mismatch")}
  data,err:=open(adLocalDataName,r.DataCipherBytes);if err!=nil{return out,err}
  manifest,err:=open(adLocalManifestName,r.ManifestCipherBytes);if err!=nil{return out,err}
- v,err:=verifyADPackage(data.file,manifest.file,receipt,sig,ed25519.PublicKey(pub),q.ProducerPin,q.ReceiptSHA256,private,now)
+ var coverage *ADCandidateCoverageReview
+ var observe func(adManifestEntry,[]byte)error
+ var finish func(adRecoveryManifest)error
+ var metadata adCoverageMetadata
+ defer metadata.clear()
+ if q.ReviewCoverage{
+  observe=metadata.consume
+  finish=func(m adRecoveryManifest)error{
+   review,err:=metadata.review(m)
+   if err!=nil{return err}
+   coverage=&review
+   return nil
+  }
+ }
+ v,err:=verifyADPackageWithMetadata(data.file,manifest.file,receipt,sig,ed25519.PublicKey(pub),q.ProducerPin,q.ReceiptSHA256,private,now,observe,finish)
  if err!=nil{return out,err}
  for _,f:=range held{
   var after syscall.ByHandleFileInformation
@@ -111,5 +127,5 @@ func VerifyADCandidatePackage(q ADCandidateVerificationRequest,now time.Time)(ou
   if !stableIntegrityIdentity(f.info,after){return out,fmt.Errorf("held verification member changed")}
  }
  if err:=checkADLocalNames(q.Directory,names...);err!=nil{return out,err}
- return ADCandidateVerificationResult{v.OperationID,v.ReceiptSHA256,q.CommitSHA256,v.EntryCount,v.PlaintextBytes,v.State},nil
+ return ADCandidateVerificationResult{v.OperationID,v.ReceiptSHA256,q.CommitSHA256,v.EntryCount,v.PlaintextBytes,v.State,coverage},nil
 }
