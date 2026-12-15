@@ -66,6 +66,12 @@ func applyADRestoreBasicInfo(h syscall.Handle,e adManifestEntry)error{
  before.FileAttributes & ^(adRestoreMutableAttributes|adRestoreDirectoryAttribute|adRestoreNormalAttribute)!=0{
   return fmt.Errorf("restore metadata target is not an ordinary supported object")
  }
+ return setADRestoreBasicInfo(h,b)
+}
+
+// Shared handle-only setter. The caller validates the object type and
+// attributes before reaching this native boundary.
+func setADRestoreBasicInfo(h syscall.Handle,b adRestoreBasicInfo)error{
  if unsafe.Sizeof(b)!=40||unsafe.Offsetof(b.Attributes)!=32{return fmt.Errorf("unsupported FILE_BASIC_INFO ABI")}
  proc:=kernel.NewProc("SetFileInformationByHandle")
  if err:=proc.Find();err!=nil{return err}
