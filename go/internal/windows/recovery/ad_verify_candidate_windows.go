@@ -24,6 +24,7 @@ type ADCandidateVerificationRequest struct {
  JobSHA256, ApprovalSHA256, ProfileSHA256, ScopeSHA256, SnapshotSetID string
  ProducerPublicPath, ProducerPin, RecipientPrivatePath, RecipientPin string
  ReviewCoverage bool
+ RestorePreflight bool
 }
 
 type ADCandidateVerificationResult struct {
@@ -34,6 +35,7 @@ type ADCandidateVerificationResult struct {
  PlaintextBytes uint64
  State string
  Coverage *ADCandidateCoverageReview `json:",omitempty"`
+ RestorePlan *ADRestorePreflight `json:",omitempty"`
 }
 
 // Read only a bounded regular key file. The caller must use independent
@@ -78,7 +80,7 @@ func VerifyADCandidatePackage(q ADCandidateVerificationRequest,now time.Time)(ou
  if _,err:=adEnvelopeRecipient(der,q.RecipientPin);err!=nil{return out,err}
  h,err:=openADLocalDirectory(q.Directory)
  if err!=nil{return out,err}
- defer func(){err=errors.Join(err,syscall.CloseHandle(h));if err!=nil{out.State="package_verification_failed";out.Coverage=nil}}()
+ defer func(){err=errors.Join(err,syscall.CloseHandle(h));if err!=nil{out.State="package_verification_failed";out.Coverage=nil;out.RestorePlan=nil}}()
  names:=[]string{adLocalDataName,adLocalManifestName,adLocalReceiptName,adLocalSignatureName,adLocalCommitName}
  if err:=checkADLocalNames(q.Directory,names...);err!=nil{return out,err}
  var held []adLocalHeldFile
@@ -109,13 +111,25 @@ func VerifyADCandidatePackage(q ADCandidateVerificationRequest,now time.Time)(ou
  var observe func(adManifestEntry,[]byte)error
  var finish func(adRecoveryManifest)error
  var metadata adCoverageMetadata
+ var preflight *ADRestorePreflight
+ var streams adRestoreStreamReview
  defer metadata.clear()
- if q.ReviewCoverage{
-  observe=metadata.consume
+ defer streams.abort()
+ if q.ReviewCoverage||q.RestorePreflight{
+  observe=func(e adManifestEntry,p []byte)error{
+   if err:=metadata.consume(e,p);err!=nil{return err}
+   if q.RestorePreflight{return streams.consume(e,p)}
+   return nil
+  }
   finish=func(m adRecoveryManifest)error{
    review,err:=metadata.review(m)
    if err!=nil{return err}
    coverage=&review
+   if q.RestorePreflight{
+    plan,err:=buildADRestorePreflight(m,&metadata,&streams)
+    if err!=nil{return err}
+    preflight=&plan
+   }
    return nil
   }
  }
@@ -127,5 +141,5 @@ func VerifyADCandidatePackage(q ADCandidateVerificationRequest,now time.Time)(ou
   if !stableIntegrityIdentity(f.info,after){return out,fmt.Errorf("held verification member changed")}
  }
  if err:=checkADLocalNames(q.Directory,names...);err!=nil{return out,err}
- return ADCandidateVerificationResult{v.OperationID,v.ReceiptSHA256,q.CommitSHA256,v.EntryCount,v.PlaintextBytes,v.State,coverage},nil
+ return ADCandidateVerificationResult{v.OperationID,v.ReceiptSHA256,q.CommitSHA256,v.EntryCount,v.PlaintextBytes,v.State,coverage,preflight},nil
 }
