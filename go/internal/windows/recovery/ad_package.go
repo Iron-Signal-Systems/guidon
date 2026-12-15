@@ -164,6 +164,7 @@ type adEntryVerifier struct{
 	index int
 	remaining uint64
 	evidence *adByteEvidence
+	observe func(adManifestEntry, []byte)error
 }
 func (v *adEntryVerifier)consume(p []byte)error{
 	for len(p)>0{
@@ -175,6 +176,10 @@ func (v *adEntryVerifier)consume(p []byte)error{
 		take:=uint64(len(p))
 		if take>v.remaining{take=v.remaining}
 		if _,err:=v.evidence.Write(p[:int(take)]);err!=nil{return err}
+		// Internal observer may retain bounded logical metadata only.
+		// Its results are not trusted or returned until the entire package
+		// has authenticated and all entry digests have matched.
+		if v.observe!=nil{if err:=v.observe(v.entries[v.index],p[:int(take)]);err!=nil{return err}}
 		v.remaining-=take
 		p=p[int(take):]
 		if v.remaining==0{
@@ -203,6 +208,12 @@ type adPackageVerification struct{
 // Success is byte-integrity evidence, not coverage, durability, restore
 // eligibility, or approval to use the recovery set.
 func verifyADPackage(dataSrc,manifestSrc io.Reader,receipt,signature []byte,producer ed25519.PublicKey,producerPin,expectedReceipt string,recipient *rsa.PrivateKey,now time.Time)(out adPackageVerification,err error){
+	return verifyADPackageWithMetadata(dataSrc,manifestSrc,receipt,signature,producer,producerPin,expectedReceipt,recipient,now,nil,nil)
+}
+
+// The optional internal observer sees authenticated frame fragments;
+// the final callback runs only after complete byte and range validation.
+func verifyADPackageWithMetadata(dataSrc,manifestSrc io.Reader,receipt,signature []byte,producer ed25519.PublicKey,producerPin,expectedReceipt string,recipient *rsa.PrivateKey,now time.Time,observe func(adManifestEntry,[]byte)error,finish func(adRecoveryManifest)error)(out adPackageVerification,err error){
 	if dataSrc==nil||manifestSrc==nil{return out,fmt.Errorf("AD package readers required")}
 	r,err:=verifyADPackageReceipt(receipt,signature,producer,producerPin,expectedReceipt,now)
 	if err!=nil{return out,err}
@@ -222,12 +233,13 @@ func verifyADPackage(dataSrc,manifestSrc io.Reader,receipt,signature []byte,prod
 	if err!=nil{return out,err}
 	binding,err:=adPackageBinding(m,r.RecipientPin)
 	if err!=nil||binding!=r.BindingSHA256||m.OperationID!=r.OperationID{return out,fmt.Errorf("AD package operation binding mismatch")}
-	v:=adEntryVerifier{entries:m.Entries}
+	v:=adEntryVerifier{entries:m.Entries,observe:observe}
 	dCipher:=newADByteEvidence()
 	dataEvidence,err:=inspectADEnvelope(io.TeeReader(dataSrc,dCipher),recipient,r.RecipientPin,db,m.DataBytes,v.consume)
 	if err!=nil{return out,err}
 	if dCipher.n!=r.DataCipherBytes||dCipher.digest()!=r.DataCipherSHA256{return out,fmt.Errorf("AD data ciphertext mismatch")}
 	if v.index!=len(m.Entries)||v.remaining!=0{return out,fmt.Errorf("incomplete AD package entry verification")}
 	if err:=matchADPackageEnvelopeEvidence(r,m,b.Bytes(),dataEvidence,manifestEvidence);err!=nil{return out,err}
+	if finish!=nil{if err:=finish(m);err!=nil{return out,err}}
 	return adPackageVerification{r.OperationID,expectedReceipt,len(m.Entries),m.DataBytes,"package_bytes_verified_coverage_unverified"},nil
 }
