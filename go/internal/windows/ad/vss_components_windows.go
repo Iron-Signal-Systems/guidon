@@ -357,12 +357,12 @@ func readVSSComponent(metadata *vssInterface, index uint32, length, free *syscal
 	return out, nil
 }
 
-func readVSSDetails(metadata *vssInterface, writer VSSWriterObservation, length, free *syscall.LazyProc, budget *vssMetadataBudget) (out VSSWriterDetails, err error) {
-	out.SnapshotExclusionsState = "not_observed"
-	out.DependencyResolutionState = "not_performed"
+// Read the base restore contract from either live or saved writer metadata.
+// No writer events or restore operations are invoked by this getter.
+// https://learn.microsoft.com/windows/win32/api/vsbackup/nf-vsbackup-ivssexaminewritermetadata-getrestoremethod
+func readVSSRestoreContract(metadata *vssInterface,length,free *syscall.LazyProc,budget *vssMetadataBudget)(out VSSWriterDetails,mappings uint32,err error){
 	var service, procedure *uint16
 	var reboot uint8
-	var mappings uint32
 	hr, _, _ := syscall.SyscallN(metadata.vtable[vssMetadataRestore], uintptr(unsafe.Pointer(metadata)), uintptr(unsafe.Pointer(&out.RestoreMethod)), uintptr(unsafe.Pointer(&service)), uintptr(unsafe.Pointer(&procedure)), uintptr(unsafe.Pointer(&out.WriterRestore)), uintptr(unsafe.Pointer(&reboot)), uintptr(unsafe.Pointer(&mappings)))
 	if service != nil {
 		defer free.Call(uintptr(unsafe.Pointer(service)))
@@ -371,11 +371,11 @@ func readVSSDetails(metadata *vssInterface, writer VSSWriterObservation, length,
 		defer free.Call(uintptr(unsafe.Pointer(procedure)))
 	}
 	if err := vssOK("GetRestoreMethod", hr); err != nil {
-		return out, err
+		return out,0,err
 	}
 	out.RestoreService, err = readVSSBSTR(service, length, budget, false)
 	if err != nil {
-		return out, err
+		return out,0,err
 	}
 	// Never emit or execute a writer-provided restore procedure.
 	if procedure != nil {
@@ -384,8 +384,21 @@ func readVSSDetails(metadata *vssInterface, writer VSSWriterObservation, length,
 	}
 	out.RebootRequired, err = vssBool(reboot)
 	if err != nil {
-		return out, err
+		return out,0,err
 	}
+	return out,mappings,nil
+}
+
+func readVSSDetails(metadata *vssInterface, writer VSSWriterObservation, length, free *syscall.LazyProc, budget *vssMetadataBudget) (out VSSWriterDetails, err error) {
+	out.SnapshotExclusionsState = "not_observed"
+	out.DependencyResolutionState = "not_performed"
+	base,mappings,err:=readVSSRestoreContract(metadata,length,free,budget)
+	if err!=nil{return out,err}
+	out.RestoreMethod=base.RestoreMethod
+	out.RestoreService=base.RestoreService
+	out.UserProcedurePresent=base.UserProcedurePresent
+	out.WriterRestore=base.WriterRestore
+	out.RebootRequired=base.RebootRequired
 	out.IncludeFileSets, err = readVSSFileSets(metadata, vssMetadataInclude, writer.IncludeFileCount, "include", length, free, budget)
 	if err != nil {
 		return out, err
