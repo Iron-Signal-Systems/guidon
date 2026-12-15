@@ -31,6 +31,8 @@ type SavedVSSComponent struct {
  BackupMetadataUnits uint32
  BackupMetadataSHA256 string
  BackupMetadataHRESULT string
+ // Explicit lab diagnostic only; never emitted by the normal verifier.
+ NTDSMetadataSample string `json:",omitempty"`
 }
 
 // ExamineStoredVSSRequester loads only a previously authenticated BCD
@@ -40,7 +42,18 @@ type SavedVSSComponent struct {
 // Microsoft documents InitializeForBackup with saved SaveAsXML metadata.
 // https://learn.microsoft.com/windows/win32/api/vsbackup/nf-vsbackup-ivssbackupcomponents-initializeforbackup
 // https://learn.microsoft.com/windows/win32/api/vsbackup/nf-vsbackup-ivssbackupcomponents-getwritercomponents
-func ExamineStoredVSSRequester(raw []byte)(out []SavedVSSComponent,err error){
+func ExamineStoredVSSRequester(raw []byte)([]SavedVSSComponent,error){
+ return examineStoredVSSRequester(raw,false)
+}
+
+// ExamineStoredVSSRequesterExpirationSample is an opt-in format diagnostic.
+// Only the NTDS database component's bounded printable metadata is returned.
+// This does not interpret the timestamp or establish restore eligibility.
+func ExamineStoredVSSRequesterExpirationSample(raw []byte)([]SavedVSSComponent,error){
+ return examineStoredVSSRequester(raw,true)
+}
+
+func examineStoredVSSRequester(raw []byte,includeSample bool)(out []SavedVSSComponent,err error){
  if unsafe.Sizeof(uintptr(0))!=8||unsafe.Offsetof(savedWriterComponents{}.unknown)!=8{
   return nil,fmt.Errorf("unsupported saved requester ABI")
  }
@@ -87,14 +100,14 @@ func ExamineStoredVSSRequester(raw []byte)(out []SavedVSSComponent,err error){
  if count==0||count>vssWriterLimit{return nil,fmt.Errorf("invalid saved requester writer count %d",count)}
  budget:=vssMetadataBudget{entries:65536,units:8*1024*1024}
  for i:=uint32(0);i<count;i++{
-  rows,err:=readSavedWriterComponents(backup,i,length,free,&budget)
+  rows,err:=readSavedWriterComponents(backup,i,length,free,&budget,includeSample)
   if err!=nil{return nil,err}
   out=append(out,rows...)
  }
  return out,nil
 }
 
-func readSavedWriterComponents(backup *vssInterface,index uint32,length,free *syscall.LazyProc,budget *vssMetadataBudget)([]SavedVSSComponent,error){
+func readSavedWriterComponents(backup *vssInterface,index uint32,length,free *syscall.LazyProc,budget *vssMetadataBudget,includeSample bool)([]SavedVSSComponent,error){
  var w *savedWriterComponents
  hr,_,_:=syscall.SyscallN(backup.vtable[4],uintptr(unsafe.Pointer(backup)),uintptr(index),uintptr(unsafe.Pointer(&w)))
  if err:=vssOK("GetWriterComponents",hr);err!=nil{return nil,err}
@@ -115,7 +128,7 @@ func readSavedWriterComponents(backup *vssInterface,index uint32,length,free *sy
   hr,_,_=syscall.SyscallN(w.methods[2],uintptr(unsafe.Pointer(w)),uintptr(i),uintptr(unsafe.Pointer(&c)))
   if err:=vssOK("GetComponent",hr);err!=nil{return nil,err}
   if c==nil||c.vtable==nil{return nil,fmt.Errorf("null saved component")}
-  row,err:=readSavedComponent(c,length,free,budget)
+  row,err:=readSavedComponent(c,length,free,budget,includeSample&&vssGUID(writer)==adNTDSWriterID)
   c.release()
   if err!=nil{return nil,err}
   row.WriterID=vssGUID(writer);row.InstanceID=vssGUID(instance)
@@ -124,7 +137,7 @@ func readSavedWriterComponents(backup *vssInterface,index uint32,length,free *sy
  return out,nil
 }
 
-func readSavedComponent(c *vssInterface,length,free *syscall.LazyProc,budget *vssMetadataBudget)(out SavedVSSComponent,err error){
+func readSavedComponent(c *vssInterface,length,free *syscall.LazyProc,budget *vssMetadataBudget,includeSample bool)(out SavedVSSComponent,err error){
  out.LogicalPath,err=getVSSBSTR(c,3,"GetLogicalPath",length,free,budget,false)
  if err!=nil{return out,err}
  out.Name,err=getVSSBSTR(c,5,"GetComponentName",length,free,budget,true)
@@ -156,8 +169,25 @@ func readSavedComponent(c *vssInterface,length,free *syscall.LazyProc,budget *vs
   out.BackupMetadataUnits=uint32(n)
   out.BackupMetadataSHA256=fmt.Sprintf("sha256:%x",sha256.Sum256(raw))
   out.BackupMetadataState="present_opaque_format_unverified"
+  if includeSample&&out.Type==1&&out.Name=="ntds"{
+   out.NTDSMetadataSample=boundedNTDSMetadataSample(unsafe.Slice(b,int(n)))
+  }
  default:
   out.BackupMetadataState="native_getter_not_available"
  }
  return out,nil
+}
+
+// Reject control characters and unexpectedly large or non-ASCII values.
+// An empty result means the diagnostic format is not supported; the
+// original metadata digest and length still remain available.
+func boundedNTDSMetadataSample(units []uint16)string{
+ if len(units)==0||len(units)>256{return ""}
+ b:=make([]byte,len(units))
+ defer clear(b)
+ for i,u:=range units{
+  if u<0x20||u>0x7e{return ""}
+  b[i]=byte(u)
+ }
+ return string(b)
 }
