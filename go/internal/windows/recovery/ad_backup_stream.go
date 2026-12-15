@@ -61,6 +61,12 @@ func copyADBackupStream(src io.Reader,dst io.Writer,maxBytes uint64,kind string)
 // check. Synthetic framing tests and the ordinary-file transport test
 // do not establish SACL coverage.
 func inspectADBackupStream(src io.Reader,dst io.Writer,maxBytes uint64,kind string,securityCheck func([]byte)error)(adBackupStreamEvidence,error){
+	return inspectADBackupStreamWithPolicy(src,dst,maxBytes,kind,securityCheck,nil)
+}
+
+// A restore profile may reject a stream before its header or body is
+// forwarded to a native sink. Capture retains its original semantics.
+func inspectADBackupStreamWithPolicy(src io.Reader,dst io.Writer,maxBytes uint64,kind string,securityCheck func([]byte)error,policy func(uint32,[]byte)error)(adBackupStreamEvidence,error){
 	var out adBackupStreamEvidence
 	if src==nil||dst==nil||maxBytes<adBackupHeaderBytes||maxBytes>1<<63-1||
 		(kind!="file"&&kind!="directory"&&kind!="reparse"){
@@ -91,6 +97,7 @@ func inspectADBackupStream(src io.Reader,dst io.Writer,maxBytes uint64,kind stri
 		if prefix>remaining||size>remaining-prefix{return out,fmt.Errorf("backup object byte budget exceeded")}
 		if _,err:=io.ReadFull(src,name[:nameSize]);err!=nil{return out,fmt.Errorf("incomplete backup stream name: %w",err)}
 		if err:=validateADBackupStreamName(name[:nameSize]);err!=nil{return out,err}
+		if policy!=nil{if err:=policy(id,name[:nameSize]);err!=nil{return out,err}}
 		if id==adBackupData||id==adBackupAlternateData{
 			if len(out.DataObjects)>=4096||dataNameBytes+int(nameSize)>1<<20{return out,fmt.Errorf("data stream metadata budget exceeded")}
 			dataNameBytes+=int(nameSize)
