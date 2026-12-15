@@ -73,7 +73,7 @@ func examineStoredVSSRequester(raw []byte,includeSample bool)(out []SavedVSSComp
  automation:=syscall.NewLazyDLL(filepath.Join(dir,"oleaut32.dll"))
  vss:=syscall.NewLazyDLL(filepath.Join(dir,"vssapi.dll"))
  init,uninit,security:=ole.NewProc("CoInitializeEx"),ole.NewProc("CoUninitialize"),ole.NewProc("CoInitializeSecurity")
- alloc,length,free:=automation.NewProc("SysAllocStringLen"),automation.NewProc("SysStringLen"),automation.NewProc("SysFreeString")
+ alloc,length,free:=automation.NewProc("SysReAllocStringLen"),automation.NewProc("SysStringLen"),automation.NewProc("SysFreeString")
  create:=vss.NewProc("CreateVssBackupComponentsInternal")
  for _,p:=range []*syscall.LazyProc{init,uninit,security,alloc,length,free,create}{if err:=p.Find();err!=nil{return nil,err}}
  runtime.LockOSThread()
@@ -86,16 +86,15 @@ func examineStoredVSSRequester(raw []byte,includeSample bool)(out []SavedVSSComp
  // event is needed. Never change existing COM security.
  hr,_,_=security.Call(0,^uintptr(0),0,0,6,2,0,0,0)
  if uint32(hr)!=0x80010119{if err:=vssOK("saved requester CoInitializeSecurity",hr);err!=nil{return nil,err}}
- bstr,_,_:=alloc.Call(uintptr(unsafe.Pointer(&units[0])),uintptr(len(units)))
- runtime.KeepAlive(units)
- if bstr==0{return nil,fmt.Errorf("saved requester BSTR allocation failed")}
- defer func(){clear(unsafe.Slice((*uint16)(unsafe.Pointer(bstr)),len(units)));free.Call(bstr)}()
+ bstr,err:=allocateSavedVSSBSTR(units,alloc,length,free)
+ if err!=nil{return nil,err}
+ defer bstr.release()
  var backup *vssInterface
  hr,_,_=create.Call(uintptr(unsafe.Pointer(&backup)))
  if err:=vssOK("saved requester CreateVssBackupComponents",hr);err!=nil{return nil,err}
  if backup==nil||backup.vtable==nil{return nil,fmt.Errorf("null saved backup components")}
  defer backup.release()
- hr,_,_=syscall.SyscallN(backup.vtable[vssInitializeForBackup],uintptr(unsafe.Pointer(backup)),bstr)
+ hr,_,_=syscall.SyscallN(backup.vtable[vssInitializeForBackup],uintptr(unsafe.Pointer(backup)),uintptr(unsafe.Pointer(bstr.ptr)))
  if err:=vssOK("load saved Backup Components Document",hr);err!=nil{return nil,err}
  var count uint32
  hr,_,_=syscall.SyscallN(backup.vtable[3],uintptr(unsafe.Pointer(backup)),uintptr(unsafe.Pointer(&count)))

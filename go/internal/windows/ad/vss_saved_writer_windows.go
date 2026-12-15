@@ -1,5 +1,6 @@
 // Copyright (c) 2026 John Joseph Wood. All rights reserved.
-// Use governed by the repository LICENSE.
+// Use of this source code is governed by the Guidon
+// Source Review License, Version 1.0, found in the repository root LICENSE file.
 
 package ad
 
@@ -33,7 +34,7 @@ func ExamineStoredVSSWriter(raw []byte)(out VSSWriterObservation,err error){
  automation:=syscall.NewLazyDLL(filepath.Join(dir,"oleaut32.dll"))
  vss:=syscall.NewLazyDLL(filepath.Join(dir,"vssapi.dll"))
  init,uninit:=ole.NewProc("CoInitializeEx"),ole.NewProc("CoUninitialize")
- alloc,length,free:=automation.NewProc("SysAllocStringLen"),automation.NewProc("SysStringLen"),automation.NewProc("SysFreeString")
+ alloc,length,free:=automation.NewProc("SysReAllocStringLen"),automation.NewProc("SysStringLen"),automation.NewProc("SysFreeString")
  // Go uses the DLL export underlying the SDK inline function.
  create:=vss.NewProc("CreateVssExamineWriterMetadataInternal")
  for _,p:=range []*syscall.LazyProc{init,uninit,alloc,length,free,create}{if err:=p.Find();err!=nil{return out,err}}
@@ -42,12 +43,11 @@ func ExamineStoredVSSWriter(raw []byte)(out VSSWriterObservation,err error){
  hr,_,_:=init.Call(0,0)
  if err:=vssOK("CoInitializeEx",hr);err!=nil{return out,err}
  defer uninit.Call()
- bstr,_,_:=alloc.Call(uintptr(unsafe.Pointer(&units[0])),uintptr(len(units)))
- runtime.KeepAlive(units)
- if bstr==0{return out,fmt.Errorf("saved writer BSTR allocation failed")}
- defer func(){clear(unsafe.Slice((*uint16)(unsafe.Pointer(bstr)),len(units)));free.Call(bstr)}()
+ bstr,err:=allocateSavedVSSBSTR(units,alloc,length,free)
+ if err!=nil{return out,err}
+ defer bstr.release()
  var metadata *vssInterface
- hr,_,_=create.Call(bstr,uintptr(unsafe.Pointer(&metadata)))
+ hr,_,_=create.Call(uintptr(unsafe.Pointer(bstr.ptr)),uintptr(unsafe.Pointer(&metadata)))
  if err:=vssOK("CreateVssExamineWriterMetadata",hr);err!=nil{return out,err}
  if metadata==nil||metadata.vtable==nil{return out,fmt.Errorf("null saved writer metadata")}
  defer metadata.release()

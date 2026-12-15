@@ -102,11 +102,24 @@ state, DFSR hold, system-state gate, or live restoration authority changes.
 Further independent evidence on supported Windows versions and restore
 behavior is required before any recovery eligibility rule is introduced.
 
+## Saved VSS document memory ownership
+
+Both saved-document readers allocate their bounded native UTF-16 BSTR
+using the typed output parameter of [SysReAllocStringLen](https://learn.microsoft.com/windows/win32/api/oleauto/nf-oleauto-sysreallocstringlen).
+They validate the returned unit count, release the consuming native
+metadata object first, wipe the BSTR payload, and release the allocation
+exactly once. The native fixture examines the live allocation before
+freeing; it does not inspect freed memory. This removes the uintptr-to-
+pointer reconstruction flagged by Go static analysis without dropping
+the native memory cleanup or changing writer, requester, or recovery
+authorization behavior.
+
 ## Code map
 
 - ad_restore_range.go: verified random access to encrypted object ranges.
 - ad_restore_preflight_windows.go: read-only tree, stream and junction census.
 - ad_restore_junction_metadata_windows.go: bounded security/reparse parsing.
+- ad/vss_saved_bstr_windows.go: typed saved-document BSTR allocation, bounded wipe and release.
 - ad/ntds_expiration_windows.go: bounded observed-grammar interpretation.
 - ad_restore_requester_review_windows.go: matched requester evidence and inferred expiration review.
 - ad_restore_stage_plan_windows.go and ad_restore_stage_windows.go: ordered
