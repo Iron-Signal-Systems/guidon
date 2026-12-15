@@ -20,6 +20,8 @@ func TestADStagePlanOrder(t *testing.T){
  e.FileID=7;e.VolumeSerial=42;e.LinkCount=1;e.Length=200;e.SHA256=digest([]byte("fixture"))
  d:=adRestoreFixtureMetadata("directory",0x10)
  d.Source=candidateVolume+"Directory\\domain"
+ // Both objects are on the same synthetic source volume.
+ d.VolumeSerial=e.VolumeSerial;d.FileID=8;d.LinkCount=1
  plan,err:=buildADStagePlan([]adManifestEntry{e,d},ADSnapshotInventory{})
  if err!=nil{t.Fatal(err)}
  if len(plan.Directories)!=3||len(plan.Files)!=1||plan.Directories[0].Entry!=nil||plan.Directories[1].Entry!=nil||
@@ -27,6 +29,8 @@ func TestADStagePlanOrder(t *testing.T){
   t.Fatalf("incorrect ordered directory/scaffold plan: %+v",plan)
  }
  if plan.Files[0].Relative!=plan.Directories[2].Relative+"\\file.txt"{t.Fatal("file not mapped under captured parent")}
+ foreign:=d;foreign.VolumeSerial++
+ if _,err:=buildADStagePlan([]adManifestEntry{e,foreign},ADSnapshotInventory{});err==nil{t.Fatal("inconsistent source volume serial accepted")}
  bad:=e;bad.Source=candidateVolume+"Directory\\domain\\file.txt\\other"
  if _,err:=buildADStagePlan([]adManifestEntry{e,d,bad},ADSnapshotInventory{});err==nil{t.Fatal("file ancestor accepted")}
 }
