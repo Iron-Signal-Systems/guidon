@@ -248,14 +248,10 @@ func (r *adCopyRequester) startSnapshotSet(volumes []string)error{
 	if r.stage!="components_selected"{return fmt.Errorf("VSS components not selected")}
 	if err:=validateADSnapshotVolumes(volumes);err!=nil{return err}
 	for _,v:=range volumes{
-		p,err:=syscall.UTF16PtrFromString(v)
-		if err!=nil{return err}
-		provider:=[2]uint64{}
-		var supported int32
-		hr:=r.call(vssIsVolumeSupported,uintptr(unsafe.Pointer(&provider[0])),uintptr(unsafe.Pointer(p)),uintptr(unsafe.Pointer(&supported)))
-		runtime.KeepAlive(&provider);runtime.KeepAlive(p);runtime.KeepAlive(&supported)
-		if err:=vssOK("IsVolumeSupported",hr);err!=nil{return err}
-		if supported!=1{return fmt.Errorf("source volume not supported for VSS")}
+		observation:=queryVSSVolumeSupport(r.backup,v)
+		if observation.State!=VSSVolumeSupportObserved{
+			return fmt.Errorf("source volume VSS capability not established: %s %s",v,observation.Diagnostic)
+		}
 	}
 	r.stage="snapshot_set_incomplete"
 	hr:=r.call(vssStartSnapshotSet,uintptr(unsafe.Pointer(&r.set)))

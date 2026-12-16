@@ -399,6 +399,94 @@ request, partition changes, or restore authorization are introduced by this
 slice. A complete volume-level capture and boot/system recovery contract
 remain outside this inventory observation.
 
+
+## Read-only critical-volume VSS capability preflight
+
+`guidon-ad vss-system-state-volume-preflight` runs the existing
+critical-volume inventory once, within the same initialized VSS discovery
+requester. This observes provider capability without selecting components,
+defining a snapshot set, creating a snapshot or reading volume payload.
+
+The preflight is deliberately limited to the WSB critical set (maximum 64,
+the existing requester bound). Each queried exact canonical GUID must
+correlate with both required ASR volume/disk identities and the unique
+observed native partition geometry. Unmatched identities stay in the report
+but do not reach the capability call. The report retains all previous
+system-state blockers; no additional ASR disk or root becomes a source.
+
+The existing AMD64 requester binding to
+[IVssBackupComponents::IsVolumeSupported](https://learn.microsoft.com/windows/win32/api/vsbackup/nf-vsbackup-ivssbackupcomponents-isvolumesupported)
+is shared by discovery and capture. GUID_NULL asks whether any installed
+provider supports the volume. It does not identify the eventual provider.
+The one-use discovery object uses the
+[default backup context](https://learn.microsoft.com/windows/win32/api/vss/ne-vss-vss_volume_snapshot_attributes).
+A successful native result requires S_OK and an explicit 0 or 1 BOOL.
+Unexpected HRESULTs or invalid output remain separately reported. No
+automatic fallback to live file enumeration or raw volume reads is allowed
+when support is absent or unavailable. This tightens the existing
+requester's result validation but does not change its source-selection,
+authorization, or capture semantics.
+
+DC16's System Reserved critical volume remains a separate required coverage
+item even though it has no drive letter and no ordinary source roots.
+The OS volume has both ordinary file-selection and critical-volume coverage
+requirements. Neither requirement prescribes a full volume image or
+establishes a supported capture path. Support of individual volumes does
+not establish that a coherent snapshot set can be created, that shadow
+storage is available, that the backup is writer-consistent, or that it is
+recoverable. Actual critical-volume/ASR capture and restoration semantics
+require a separate reviewed implementation and native lab acceptance.
+
+### Capability preflight data dictionary
+
+| Field | Meaning |
+| --- | --- |
+| critical_volume_plan | Complete previously defined live writer/WSB/native partition observation |
+| volumes[].volume_guid | Exact WSB critical volume identity; no drive-letter substitution |
+| volumes[].identity_state | WSB/ASR/partition correlation or identity held |
+| volumes[].capture_requirement | Ordinary file-selection plus critical-volume coverage, or critical-volume coverage outside ordinary roots |
+| volumes[].support_state | Provider support observed, not observed, query failed, result invalid, or not queried because identity held |
+| volumes[].support.hresult | Native unsigned 32-bit HRESULT, present only if the native call returned |
+| volumes[].support.diagnostic | Nonpositive native result explanation; not a recovery result |
+| volumes[].capture_path_state / capture_path_state | Not established, including when provider support is observed |
+| provider_scope / provider_selection | GUID_NULL, default backup context; selection not performed |
+| volumes_probed / supported_volumes / unsupported_volumes / unavailable_volumes / held_volumes | Exact critical-set accounting; probed equals supported + unsupported + unavailable, and total equals probed + held |
+| critical_set_capability | All individual critical volumes support VSS, snapshot set unverified; otherwise capability not established |
+| coverage_state / capture_state / authorization_state | Not established / not performed / not performed |
+| blockers | Prior critical-volume and system-state blockers plus capability, capture-path and coherent snapshot-set gaps |
+
+### Native capability preflight code map
+
+- `DiscoverVSSComponentsWithVolumeSupport`: one metadata-only COM lifecycle;
+  the internal reviewer supplies a bounded exact volume set before any
+  capability call. No second COM security initialization is attempted.
+- `queryVSSVolumeSupport`: shared existing native vtable slot, GUID_NULL,
+  aligned argument storage and explicit result validation.
+- `interpretVSSVolumeSupport`: preserve native HRESULT and separate
+  unsupported, malformed and unavailable observations.
+- `InspectADSystemStateVolumePreflight`: reuse existing critical-volume
+  planner from the same writer inventory.
+- `criticalVolumeSupportSources`: verify exact WSB identity, ASR correlation,
+  extent/partition match and bounds; hold uncertain identities.
+- `buildADSystemStateVolumePreflight`: exact result-to-volume reconciliation,
+  distinct coverage requirements, retained blockers and no authority.
+- `TestADVSSVolumeSupportInterpretation` and
+  `TestADSystemStateVolumePreflight*`: native result interpretation,
+  unlettered volume accounting, failures, held identities and mismatched
+  result refusals. Native DC16 CLI observation remains a separate gate.
+
+```mermaid
+flowchart TD
+    A[One initialized VSS Identify requester] --> B[Existing WSB and native partition plan]
+    B --> C{Unique WSB ASR partition identity}
+    C -->|No| D[Hold volume without capability query]
+    C -->|Yes| E[IsVolumeSupported exact GUID]
+    E --> F[Preserve support or native failure]
+    D --> G[Review-only critical set accounting]
+    F --> G
+    G --> H[No snapshot set or capture approved]
+```
+
 ## Code map
 
 - ad_restore_range.go: verified random access to encrypted object ranges.

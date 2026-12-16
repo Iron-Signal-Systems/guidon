@@ -61,6 +61,12 @@ func InspectADSystemStateCriticalVolumePlan() (ADSystemStateCriticalVolumePlan, 
 	if err != nil {
 		return ADSystemStateCriticalVolumePlan{}, err
 	}
+	return inspectADSystemStateCriticalVolumePlan(inventory)
+}
+
+// Reuse the same already-observed writer inventory when the caller also
+// needs a capability review within the native VSS requester lifetime.
+func inspectADSystemStateCriticalVolumePlan(inventory ad.VSSInventory) (ADSystemStateCriticalVolumePlan, error) {
 	critical, err := providerCriticalVolumes()
 	if err != nil {
 		return ADSystemStateCriticalVolumePlan{}, err

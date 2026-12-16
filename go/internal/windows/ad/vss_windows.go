@@ -91,15 +91,15 @@ func (v *vssInterface) release() {
 // No AddComponent, PrepareForBackup, snapshot, freeze, or restore calls occur.
 // https://learn.microsoft.com/windows/win32/vss/overview-of-backup-initialization
 func DiscoverVSSWriters() (VSSInventory, error) {
-	return discoverVSS(false)
+	return discoverVSS(false, nil)
 }
 
 // DiscoverVSSComponents observes writer-declared metadata, not captured files.
 func DiscoverVSSComponents() (VSSInventory, error) {
-	return discoverVSS(true)
+	return discoverVSS(true, nil)
 }
 
-func discoverVSS(detailed bool) (result VSSInventory, err error) {
+func discoverVSS(detailed bool, review func(VSSInventory, *vssInterface) error) (result VSSInventory, err error) {
 	host, err := DiscoverLocal()
 	if err != nil {
 		return result, err
@@ -207,14 +207,22 @@ func discoverVSS(detailed bool) (result VSSInventory, err error) {
 		seen[w.InstanceID] = true
 		writers = append(writers, w)
 	}
-	return VSSInventory{
+	result = VSSInventory{
 		ObservedUTC: time.Now().UTC(),
 		Host: host,
 		Writers: writers,
 		State: "writer_metadata_observed_coverage_unverified",
 		CaptureState: "not_performed",
 		RecoveryState: "not_performed",
-	}, nil
+	}
+	// Optional volume capability review stays within this initialized COM
+	// requester, before the deferred metadata and interface release.
+	if review != nil {
+		if err := review(result, backup); err != nil {
+			return result, err
+		}
+	}
+	return result, nil
 }
 
 func readVSSWriter(backup *vssInterface, index uint32, length, free *syscall.LazyProc, detailed bool, budget *vssMetadataBudget) (VSSWriterObservation, error) {
