@@ -106,8 +106,15 @@ func validateADMountRelative(path string) error {
 // volume. An unresolved crossing is a review gate, not implicit permission
 // to include another volume. A missing crossing does not prove tree coverage.
 func inspectADRecursiveMounts(candidate ADRecoveryScopeCandidate, enumerate func(string) ([]ADMountedFolder, error)) (ADRecoveryBoundaryObservation, error) {
+	out, err := inspectADDeclaredRecursiveMounts(candidate.DeclaredSets, candidate.RootObservations, enumerate)
+	out.Candidate = candidate
+	return out, err
+}
+
+// Use only the declaration/root projection so an observation-only planner
+// does not need to manufacture an AD capture-scope candidate.
+func inspectADDeclaredRecursiveMounts(declared []ADDeclaredFileSet, roots []ADWriterPathObservation, enumerate func(string) ([]ADMountedFolder, error)) (ADRecoveryBoundaryObservation, error) {
 	out := ADRecoveryBoundaryObservation{
-		Candidate: candidate,
 		VolumeMounts: make([]ADMountVolumeObservation, 0),
 		RecursiveRoots: make([]ADRecursiveRootBoundary, 0),
 		State: "mounted_folder_boundaries_observed",
@@ -116,14 +123,14 @@ func inspectADRecursiveMounts(candidate ADRecoveryScopeCandidate, enumerate func
 		CaptureState: "not_performed",
 	}
 	rootMap := make(map[string]ADWriterPathObservation)
-	for _, p := range candidate.RootObservations {
+	for _, p := range roots {
 		if _, ok := rootMap[p.DeclaredPath]; ok {
 			return out, fmt.Errorf("duplicate declared root observation")
 		}
 		rootMap[p.DeclaredPath] = p
 	}
 	recursive := make(map[string]bool)
-	for _, d := range candidate.DeclaredSets {
+	for _, d := range declared {
 		if d.Set.Recursive {
 			recursive[d.Set.Path] = true
 		}
@@ -137,7 +144,7 @@ func inspectADRecursiveMounts(candidate ADRecoveryScopeCandidate, enumerate func
 		out.State = "no_recursive_roots_declared"
 	}
 	cache := make(map[string]ADMountVolumeObservation)
-	total := 0
+	total, relevant := 0, 0
 	for _, path := range keys {
 		r := ADRecursiveRootBoundary{DeclaredPath: path, RelevantMounts: make([]ADMountedFolder, 0), State: "root_unresolved"}
 		p, ok := rootMap[path]
@@ -175,6 +182,12 @@ func inspectADRecursiveMounts(candidate ADRecoveryScopeCandidate, enumerate func
 			r.State = "no_registered_mount_crossing_observed"
 			for _, m := range v.Folders {
 				if mountUnderRoot(r.ResolvedPath, g, m.RelativePath) {
+					// Bound repeated root/mount correlations as well as
+					// the underlying native enumeration.
+					if relevant >= adMountLimitTotal {
+						return out, fmt.Errorf("mounted-folder correlation limit exceeded")
+					}
+					relevant++
 					r.RelevantMounts = append(r.RelevantMounts, m)
 					r.State = "registered_mount_crossing_requires_review"
 				}

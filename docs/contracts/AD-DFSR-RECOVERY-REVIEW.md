@@ -162,12 +162,104 @@ dependencies remain explicit review barriers. Generic flags do not
 alone establish ASR selection, dependency closure, metadata-only writer
 handling, source file coverage, or bootable restoration.
 
+
+## Read-only system-state file declaration planner
+
+`guidon-ad vss-system-state-file-plan` obtains one fresh VSS writer
+inventory and one WSB critical-volume observation. The existing system-state
+planner validates and accounts for these observations first. The file
+planner then retains writer-owned file sets without enumerating descendants
+or reading file contents. It reports ordinary flag-required component
+declarations and writer-level includes separately from excluded components,
+ASR metadata, writer exclusions, snapshot exclusions and alternate restore
+mappings. A writer-level include is not an assertion that the same file is
+required by a particular component.
+
+Snapshot exclusion declarations are retained from **every** observed writer
+(including the non-system-state optimizer), along with the availability of
+each writer's extended metadata interface. Writer exclusions remain owned
+by their declaring writer; snapshot exclusions are not interchangeable with
+writer exclusions. No exclusion match is inferred from a live root lookup.
+Native masks and alternate paths are retained, not interpreted as permission
+to read other paths or select a backup type.
+
+Exact declared ordinary source and exclusion roots are deduplicated before
+metadata lookup. Relative, remote, device and ambiguous pathname shapes are
+held; failed local metadata lookups remain unresolved. Exclusion-only roots
+do not count as source volumes. A critical volume with no matching ordinary
+source root remains a volume-level coverage gap, not proof that the volume
+is unnecessary. Registered mounted folders beneath ordinary recursive
+source roots are correlated using the existing bounded native enumeration;
+neither mounted-folder targets nor other reparse points are traversed.
+A root handle may resolve an existing reparse path; ordinary reparse
+boundaries and a consistent snapshot tree remain unverified.
+
+For Server 2012 and later, the Microsoft [system-state guidance](https://learn.microsoft.com/windows/win32/vss/locating-additional-system-files)
+describes an explicit recursive DRM exclusion and an explicit licensing-file
+inclusion requirement. Record the documented DRM path as a separate policy
+observation, not a writer declaration; the referenced licensing list is
+not established by that document and must not be guessed. A missing live
+DRM root is not proof that no matching files will exist in a snapshot.
+
+### File plan data dictionary
+
+| Field | Meaning |
+| --- | --- |
+| system_state | The existing independent writer/critical-volume gap report for the same observations |
+| declaration_counts | Number of raw descriptors by role, not distinct files or matching file count |
+| declarations[].role | Required component, writer include review, flag-excluded component, ASR metadata, writer exclusion, snapshot exclusion, or restore mapping |
+| declarations[].file_set | Exact native kind, path, filename specification, recursion, alternate location and optional raw backup-type mask |
+| declarations[].root_observation_requested | True only for ordinary source or writer/snapshot exclusion root lookups; does not indicate lookup success |
+| snapshot_exclusion_writers | Writer class/instance, extension observation state and declaration count, including non-system-state writers |
+| roots[] | Exact declared path, expanded path, metadata-resolved volume/path when available, source/exclusion roles, and WSB critical-volume correlation |
+| source_roots / exclusion_roots | Unique declared paths in each role; a shared path counts once per role |
+| unresolved_source_roots / unresolved_exclusion_roots | Roots without successful live metadata resolution, not missing-file counts |
+| source_volumes | Distinct volumes resolved from ordinary source declarations only |
+| source_volumes_outside_critical | Source volumes not present in WSB critical inventory; review, not permission to include them |
+| critical_volumes_without_source_roots | WSB critical volumes without an observed ordinary source root; no volume-level capture evidence |
+| recursive_roots / volume_mounts | Source-only registered mounted-folder observations and potential crossing relationships |
+| special_files | Documented DRM exclusion with matching unverified; unresolved licensing-file inclusion policy |
+| blockers | Union of system-state and declaration-level review gates; no coverage or recovery eligibility promotion |
+
+### File planner code map and flow
+
+- `InspectADSystemStateFilePlan`: live read-only metadata collection.
+- `buildADSystemStateFilePlan`: validate through the existing planner;
+  classify descriptors; collect roots; correlate critical volumes;
+  observe registered mount boundaries; publish fixed review gates.
+- `systemStateFileSetKind`: distinguish native file descriptor groups.
+- `validateSystemStateFileRoot`: reject unsupported root path shapes before
+  the existing native metadata-only resolver.
+- `inspectADDeclaredRecursiveMounts`: shared declaration/root projection
+  of the existing mounted-folder observer; both callers retain native
+  enumeration budgets and bound cumulative root/mount correlations.
+
+```mermaid
+flowchart TD
+    A[Native VSS writer inventory] --> C[Existing system-state planner]
+    B[WSB critical volumes and disk identities] --> C
+    C --> D[Classify declarations by writer and component]
+    D --> E[Ordinary source and exclusion roots]
+    D --> F[Retain held, ASR, mapping metadata]
+    E --> G[Metadata-only root resolution and volume correlation]
+    G --> H[Registered recursive source mount boundaries]
+    H --> I[Review-required observation]
+    F --> I
+```
+
+The existing signed AD core selection, admission, requester behavior and
+recovery staging policy are unchanged. No VSS component addition,
+snapshot request, backup completion, file extraction, account-rights
+change or restore is part of this command. The result is not proof of
+system-state capture or authorization.
+
 ## Code map
 
 - ad_restore_range.go: verified random access to encrypted object ranges.
 - ad_restore_preflight_windows.go: read-only tree, stream and junction census.
 - ad_restore_junction_metadata_windows.go: bounded security/reparse parsing.
 - ad_system_state_plan_windows.go: read-only system-state writer and critical-volume gap report.
+- ad_system_state_file_plan_windows.go: declaration, exclusion, root and mount-boundary gap report.
 - ad/vss_saved_bstr_windows.go: typed saved-document BSTR allocation, bounded wipe and release.
 - ad/ntds_expiration_windows.go: bounded observed-grammar interpretation.
 - ad_restore_requester_review_windows.go: matched requester evidence and inferred expiration review.
