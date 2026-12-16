@@ -5,9 +5,12 @@
 package recovery
 
 import (
+	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -65,7 +68,7 @@ func TestADSystemStateFilePlan(t *testing.T) {
 		case `D:\optimizer`:
 			return systemFileOutside + "optimizer", systemFileOutside, nil
 		case `C:\ProgramData\Microsoft\Windows\DRM\`:
-			return "", "", fmt.Errorf("missing live DRM root")
+			return "", "", &sourceMetadataOpenError{path: path, err: syscall.ERROR_FILE_NOT_FOUND}
 		default:
 			t.Fatalf("unexpected root lookup %q", path)
 			return "", "", nil
@@ -95,6 +98,7 @@ func TestADSystemStateFilePlan(t *testing.T) {
 	}
 	if len(got.Declarations) != 17 || len(got.SnapshotExclusionWriters) != 11 || len(calls) != 4 || len(got.Roots) != 4 ||
 		got.SourceRoots != 1 || got.ExclusionRoots != 3 || got.UnresolvedSourceRoots != 0 || got.UnresolvedExclusionRoots != 1 ||
+		got.MissingLiveExclusionRoots != 1 || got.UnboundVolumeRelativeExclusionRoots != 0 || got.OtherUnresolvedExclusionRoots != 0 ||
 		!slices.Equal(got.SourceVolumes, []string{systemPlanOS}) || len(got.SourceVolumesOutsideCritical) != 0 ||
 		!slices.Equal(got.CriticalVolumesWithoutRoots, []string{systemPlanReserved}) {
 		t.Fatalf("declaration, root, or source volume accounting mismatch: %+v", got)
@@ -230,4 +234,169 @@ func TestADSystemStateMountCorrelationBound(t *testing.T) {
 	}); err == nil {
 		t.Fatal("accepted excessive repeated root/mount correlations")
 	}
+}
+
+// TestADSystemStateExclusionDisposition exercises the DC16 exclusion shapes
+// without touching any of the real directories or assigning a volume scope.
+func TestADSystemStateExclusionDisposition(t *testing.T) {
+	in, critical, now := systemStateFileFixture()
+	const relative = `\System Volume Information\Heat`
+	extras := []ad.VSSFileSet{
+		{Kind: "snapshot_exclude", Path: `C:\absent-path`, Filespec: "*", Recursive: true},
+		{Kind: "snapshot_exclude", Path: `C:\denied`, Filespec: "*", Recursive: true},
+		{Kind: "snapshot_exclude", Path: `C:\late-not-found`, Filespec: "*"},
+		{Kind: "snapshot_exclude", Path: `C:\text-only`, Filespec: "*"},
+		{Kind: "snapshot_exclude", Path: relative, Filespec: "*.*", Recursive: true},
+		{Kind: "snapshot_exclude", Path: relative, Filespec: "*.tmp"},
+	}
+	in.Writers[10].Details.SnapshotExclusions = append(in.Writers[10].Details.SnapshotExclusions, extras...)
+	calls := map[string]int{}
+	resolve := func(path string) (string, string, error) {
+		calls[path]++
+		switch path {
+		case `C:\fixture`, `C:\exclude`:
+			return systemPlanOS + path[3:], systemPlanOS, nil
+		case `D:\optimizer`:
+			return systemFileOutside + "optimizer", systemFileOutside, nil
+		case `C:\ProgramData\Microsoft\Windows\DRM\`:
+			return "", "", &sourceMetadataOpenError{path: path, err: syscall.ERROR_FILE_NOT_FOUND}
+		case `C:\absent-path`:
+			return "", "", &sourceMetadataOpenError{path: path, err: syscall.ERROR_PATH_NOT_FOUND}
+		case `C:\denied`:
+			return "", "", &sourceMetadataOpenError{path: path, err: syscall.ERROR_ACCESS_DENIED}
+		case `C:\late-not-found`:
+			return "", "", fmt.Errorf("final path lookup failed: %w", syscall.ERROR_FILE_NOT_FOUND)
+		case `C:\text-only`:
+			return "", "", fmt.Errorf("The system cannot find the file specified.")
+		default:
+			t.Fatalf("unexpected native lookup: %q", path)
+			return "", "", nil
+		}
+	}
+	got, err := buildADSystemStateFilePlan(in, critical, now, systemFileExpand, resolve, func(string) ([]ADMountedFolder, error) {
+		return nil, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ExclusionRoots != 8 || got.UnresolvedExclusionRoots != 6 ||
+		got.MissingLiveExclusionRoots != 2 || got.UnboundVolumeRelativeExclusionRoots != 1 ||
+		got.OtherUnresolvedExclusionRoots != 3 || len(got.Declarations) != 23 ||
+		got.DeclarationCounts["snapshot_exclusion"] != 8 || len(calls) != 8 ||
+		got.UnresolvedSourceRoots != 0 || !slices.Equal(got.SourceVolumes, []string{systemPlanOS}) {
+		t.Fatalf("exclusion dispositions miscounted: %+v", got)
+	}
+	type expected struct {
+		state, stage string
+		code uint32 // zero means no native error code was established
+	}
+	want := map[string]expected{
+		`%ProgramData%\Microsoft\Windows\DRM\`: {"live_root_not_found", "open_source_metadata", 2},
+		`C:\absent-path`: {"live_root_not_found", "open_source_metadata", 3},
+		`C:\denied`: {"native_access_denied", "open_source_metadata", 5},
+		`C:\late-not-found`: {"root_resolution_failed", "resolve_source_metadata", 2},
+		`C:\text-only`: {"root_resolution_failed", "resolve_source_metadata", 0},
+		relative: {"volume_relative_exclusion_scope_unbound", "bind_volume_relative_exclusion", 0},
+	}
+	for _, root := range got.Roots {
+		expected, ok := want[root.DeclaredPath]
+		if !ok {
+			if root.State != "root_volume_observed" || root.ResolutionState != "root_volume_observed" ||
+				root.FailureStage != "" || root.Win32ErrorCode != nil {
+				t.Fatalf("successful root has failure disposition: %+v", root)
+			}
+			continue
+		}
+		if root.State != "root_unresolved" || root.ResolutionState != expected.state ||
+			root.FailureStage != expected.stage || root.VolumeGUID != "" || root.ResolvedPath != "" ||
+			(expected.code == 0 && root.Win32ErrorCode != nil) ||
+			(expected.code != 0 && (root.Win32ErrorCode == nil || *root.Win32ErrorCode != expected.code)) {
+			t.Fatalf("incorrect root disposition: %+v", root)
+		}
+		delete(want, root.DeclaredPath)
+	}
+	if len(want) != 0 || calls[relative] != 0 {
+		t.Fatal("a held exclusion was dropped or looked up")
+	}
+	if !slices.Contains(got.Blockers, "system_state_volume_relative_exclusion_scope_unbound") ||
+		!slices.Contains(got.Blockers, "system_state_exclusion_roots_unresolved") ||
+		!slices.Contains(got.Blockers, "system_state_file_selection_and_exclusions_unverified") ||
+		got.CoverageState != "not_established" || got.CaptureState != "not_performed" ||
+		got.AuthorizationState != "not_performed" {
+		t.Fatal("exclusion disposition promoted coverage or authority")
+	}
+	t.Log("SYSTEM_STATE_EXCLUSION_FIXTURE_PASS missing_live=2 volume_relative_unbound=1 other_unresolved=3 no_implicit_volume_binding=true")
+}
+
+func TestADSystemStateExclusionRefusals(t *testing.T) {
+	// Root-relative exclusion syntax must never permit a source lookup,
+	// nor be applied to an ambiguous path, UNC path or a device name.
+	for _, tc := range []struct {
+		path string
+		source bool
+	}{
+		{`\System Volume Information\Heat`, true},
+		{`\\server\share`, false},
+		{`\\.\PhysicalDrive0`, false},
+		{`\..\unsafe`, false},
+		{`\NUL.txt`, false},
+		{`\foo\*`, false},
+		{`relative\path`, false},
+		{`C:relative`, false},
+	} {
+		root := observeSystemStateFileRoot(tc.path, ADSystemStateFileRoot{Source: tc.source, Exclusion: true}, systemFileExpand,
+			func(string) (string, string, error) {
+				t.Fatal("unsafe or source-relative declaration reached native resolver")
+				return "", "", nil
+			})
+		if root.State != "root_unresolved" || root.ResolutionState != "root_resolution_failed" ||
+			root.FailureStage != "validate_expanded_path" || root.Win32ErrorCode != nil || root.VolumeGUID != "" {
+			t.Fatalf("unsafe declaration classified as eligible: %+v", root)
+		}
+	}
+	// Numeric not-found from an earlier native expansion stage must not
+	// be confused with open failure.
+	root := observeSystemStateFileRoot(`%Unresolved%\file`, ADSystemStateFileRoot{Exclusion: true},
+		func(string) (string, error) { return "", syscall.ERROR_PATH_NOT_FOUND }, nil)
+	if root.ResolutionState != "root_resolution_failed" || root.FailureStage != "expand_environment" ||
+		root.Win32ErrorCode == nil || *root.Win32ErrorCode != 3 {
+		t.Fatal("expansion failure promoted to missing live root")
+	}
+	// Missing live source remains a source failure even when the same root
+	// is an exclusion as well. It cannot establish a source volume.
+	in, critical, now := systemStateFileFixture()
+	in.Writers[10].Details.SnapshotExclusions = append(in.Writers[10].Details.SnapshotExclusions,
+		ad.VSSFileSet{Kind: "snapshot_exclude", Path: `C:\fixture`, Filespec: "*"})
+	got, err := buildADSystemStateFilePlan(in, critical, now, systemFileExpand,
+		func(path string) (string, string, error) {
+			if path == `C:\fixture` {
+				return "", "", &sourceMetadataOpenError{path: path, err: syscall.ERROR_FILE_NOT_FOUND}
+			}
+			return systemPlanOS + "other", systemPlanOS, nil
+		}, func(string) ([]ADMountedFolder, error) {
+			t.Fatal("missing source root reached mounted-folder enumeration")
+			return nil, nil
+		})
+	if err != nil || got.UnresolvedSourceRoots != 1 || got.MissingLiveExclusionRoots != 1 ||
+		len(got.SourceVolumes) != 0 || !slices.Contains(got.Blockers, "system_state_source_roots_unresolved") {
+		t.Fatalf("shared missing source incorrectly accepted: %+v %v", got, err)
+	}
+}
+
+func TestADSystemStateNativeMissingExclusionRoot(t *testing.T) {
+	// A fresh temporary directory is confined to the native test fixture.
+	// No protected paths, privileges, snapshot or file data are involved.
+	path := filepath.Join(t.TempDir(), "absent")
+	_, _, err := resolveSourceMetadata(path, 0)
+	var openErr *sourceMetadataOpenError
+	if !errors.As(err, &openErr) || (!errors.Is(err, syscall.ERROR_FILE_NOT_FOUND) && !errors.Is(err, syscall.ERROR_PATH_NOT_FOUND)) {
+		t.Fatalf("native missing metadata open failed to retain stage/code: %v", err)
+	}
+	root := observeSystemStateFileRoot(path, ADSystemStateFileRoot{Exclusion: true}, expandSourcePath, resolveSource)
+	if root.State != "root_unresolved" || root.ResolutionState != "live_root_not_found" ||
+		root.FailureStage != "open_source_metadata" || root.Win32ErrorCode == nil ||
+		(*root.Win32ErrorCode != 2 && *root.Win32ErrorCode != 3) || root.VolumeGUID != "" {
+		t.Fatalf("native missing exclusion disposition mismatch: %+v", root)
+	}
+	t.Logf("NATIVE_MISSING_EXCLUSION_ROOT_PASS win32_code=%d snapshot_absence_unverified=true", *root.Win32ErrorCode)
 }

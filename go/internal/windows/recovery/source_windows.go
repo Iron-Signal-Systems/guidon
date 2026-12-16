@@ -14,6 +14,22 @@ import (
 	"unsafe"
 )
 
+// sourceMetadataOpenError retains the exact CreateFileW failure stage. A
+// later final-path lookup failure is not evidence of a missing live root.
+// Preserve the original diagnostic and errors.Is behavior for existing callers.
+type sourceMetadataOpenError struct {
+	path string
+	err  error
+}
+
+func (e *sourceMetadataOpenError) Error() string {
+	return fmt.Sprintf("open source metadata %s: %v", e.path, e.err)
+}
+
+func (e *sourceMetadataOpenError) Unwrap() error {
+	return e.err
+}
+
 // resolveSource opens the actual object without FILE_FLAG_OPEN_REPARSE_POINT,
 // following mount points and junctions. It reads no file content.
 func resolveSource(path string) (string,string,error) {
@@ -33,7 +49,7 @@ func resolveSourceMetadata(path string,access uint32) (string,string,error) {
 	p,err:=syscall.UTF16PtrFromString(path)
 	if err!=nil {return "","",err}
 	handle,err:=syscall.CreateFile(p,access,syscall.FILE_SHARE_READ|syscall.FILE_SHARE_WRITE|syscall.FILE_SHARE_DELETE,nil,syscall.OPEN_EXISTING,syscall.FILE_FLAG_BACKUP_SEMANTICS,0)
-	if err!=nil {return "","",fmt.Errorf("open source metadata %s: %w",path,err)}
+	if err!=nil {return "","",&sourceMetadataOpenError{path: path, err: err}}
 	defer syscall.CloseHandle(handle)
 	proc:=kernel.NewProc("GetFinalPathNameByHandleW")
 	if err:=proc.Find();err!=nil {return "","",err}

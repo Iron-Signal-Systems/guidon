@@ -201,6 +201,46 @@ observation, not a writer declaration; the referenced licensing list is
 not established by that document and must not be guessed. A missing live
 DRM root is not proof that no matching files will exist in a snapshot.
 
+
+### Native exclusion root dispositions
+
+DC16's file planner observed 12,797 declarations, including 12,773
+flag-required component declarations (12,747 from System Writer). All 1,370
+ordinary source roots resolved to the OS volume. Eight of twelve exclusion
+roots did not resolve. The later read-only registry and metadata review
+identified seven file/path-not-found observations (six Outlook roots and
+the documented DRM root). The optimizer also declared the single-rooted
+`\System Volume Information\Heat` path with recursive `*.*`, corresponding
+to the observed Storage Tiers Management registry rule. Its rule did not
+explicitly name a volume or use the documented [`$AllVolumes$` variable](https://learn.microsoft.com/windows/win32/vss/excluding-files-from-shadow-copies).
+
+The planner preserves the underlying native [Win32 error code](https://learn.microsoft.com/windows/win32/debug/system-error-codes--0-499-)
+and stage in addition to the existing diagnostic and unresolved-root state.
+Only error 2 or 3 returned by the actual
+[OPEN_EXISTING metadata handle open](https://learn.microsoft.com/windows/win32/api/fileapi/nf-fileapi-createfilew)
+qualifies as a live root not-found observation. The code does not parse
+localized error messages. Access-denied results and errors from expansion,
+token handling, final-path lookup, or resolved-volume validation are not
+classed as an absent live root. A not-found open may also reflect an
+unreachable reparse target; it is not a proof that a directory entry or a
+matching file is absent from a consistent snapshot.
+
+An exclusion-only, valid single-rooted path is recorded as volume-relative
+with unbound scope and is not passed to the native path resolver. No current
+drive, specific critical volume, or all-volume interpretation is assumed.
+UNC/device paths, traversal segments, wildcard roots, and a volume-relative
+path also declared as a source remain refused by ordinary source validation.
+Neither the registry nor snapshot contents are modified or interpreted as
+authoritative by this planner. The native declarations, exact filename
+patterns, and recursion flags remain retained for later review.
+
+The unresolved exclusion total remains unchanged by classification: missing
+live, unbound relative, and other unresolved counts partition that total.
+The same root may be both source and exclusion; a missing shared root is
+still a source failure. No matching/coverage blocker is cleared by these
+diagnostics. System Reserved critical-volume capture, licensing file
+coverage, and actual snapshot exclusion matching remain separate gates.
+
 ### File plan data dictionary
 
 | Field | Meaning |
@@ -214,6 +254,11 @@ DRM root is not proof that no matching files will exist in a snapshot.
 | roots[] | Exact declared path, expanded path, metadata-resolved volume/path when available, source/exclusion roles, and WSB critical-volume correlation |
 | source_roots / exclusion_roots | Unique declared paths in each role; a shared path counts once per role |
 | unresolved_source_roots / unresolved_exclusion_roots | Roots without successful live metadata resolution, not missing-file counts |
+| missing_live_exclusion_roots | Exclusion roots whose metadata open returned Win32 2 or 3; subset of unresolved, not snapshot absence |
+| unbound_volume_relative_exclusion_roots | Exclusion-only single-rooted paths with no established volume scope; subset of unresolved |
+| other_unresolved_exclusion_roots | Remaining unresolved exclusions, including access denied or later metadata failures |
+| roots[].resolution_state | Live resolved, open not-found, access denied, volume-relative unbound, or other resolution failure |
+| roots[].failure_stage / win32_error_code | Operation stage and optional native numeric error; no code inferred from diagnostic text |
 | source_volumes | Distinct volumes resolved from ordinary source declarations only |
 | source_volumes_outside_critical | Source volumes not present in WSB critical inventory; review, not permission to include them |
 | critical_volumes_without_source_roots | WSB critical volumes without an observed ordinary source root; no volume-level capture evidence |
@@ -228,6 +273,8 @@ DRM root is not proof that no matching files will exist in a snapshot.
   classify descriptors; collect roots; correlate critical volumes;
   observe registered mount boundaries; publish fixed review gates.
 - `systemStateFileSetKind`: distinguish native file descriptor groups.
+- `observeSystemStateFileRoot`: preserve native error classification and hold volume-relative exclusions without lookup.
+- `sourceMetadataOpenError`: retain CreateFileW error stage and native error wrapping.
 - `validateSystemStateFileRoot`: reject unsupported root path shapes before
   the existing native metadata-only resolver.
 - `inspectADDeclaredRecursiveMounts`: shared declaration/root projection
