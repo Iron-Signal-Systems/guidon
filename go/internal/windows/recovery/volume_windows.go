@@ -62,29 +62,51 @@ func volumeGUID(root string) (string,error) {
 	return s,nil
 }
 
+// ADCriticalVolumeExtent retains the geometry validated by the existing
+// single-disk policy. These are metadata offsets, not raw-read instructions.
+type ADCriticalVolumeExtent struct {
+	DiskNumber     uint32 `json:"disk_number"`
+	StartingOffset uint64 `json:"starting_offset"`
+	LengthBytes    uint64 `json:"length_bytes"`
+}
+
 func singleDisk(guid string) (uint32,error) {
+	extent,err:=readSingleDiskExtent(guid)
+	return extent.DiskNumber,err
+}
+
+// readSingleDiskExtent uses the same metadata-only volume handle and IOCTL
+// as singleDisk. No disk or volume data is read, locked or dismounted.
+func readSingleDiskExtent(guid string) (ADCriticalVolumeExtent,error) {
+	var extent ADCriticalVolumeExtent
 	p,err:=syscall.UTF16PtrFromString(strings.TrimSuffix(guid,`\`))
-	if err!=nil {return 0,err}
+	if err!=nil {return extent,err}
 	h,err:=syscall.CreateFile(p,0,syscall.FILE_SHARE_READ|syscall.FILE_SHARE_WRITE,nil,syscall.OPEN_EXISTING,0,0)
-	if err!=nil {return 0,fmt.Errorf("open volume: %w",err)}
+	if err!=nil {return extent,fmt.Errorf("open volume: %w",err)}
 	defer syscall.CloseHandle(h)
 	var buf [32]byte
 	var n uint32
 	if err:=syscall.DeviceIoControl(h,ioctlVolumeDiskExtents,nil,0,&buf[0],uint32(len(buf)),&n,nil);err!=nil {
-		return 0,fmt.Errorf("volume disk extents: %w",err)
+		return extent,fmt.Errorf("volume disk extents: %w",err)
 	}
-	return decodeExtent(buf[:],n)
+	return decodeSingleDiskExtent(buf[:],n)
 }
 
 func decodeExtent(b []byte,n uint32) (uint32,error) {
+	extent,err:=decodeSingleDiskExtent(b,n)
+	return extent.DiskNumber,err
+}
+
+func decodeSingleDiskExtent(b []byte,n uint32) (ADCriticalVolumeExtent,error) {
+	var extent ADCriticalVolumeExtent
 	// VOLUME_DISK_EXTENTS on Windows AMD64 has 8-byte aligned DISK_EXTENT.
 	if n!=32 || len(b)<int(n) || binary.LittleEndian.Uint32(b[:4])!=1 {
-		return 0,fmt.Errorf("unsupported or malformed volume disk extents")
+		return extent,fmt.Errorf("unsupported or malformed volume disk extents")
 	}
 	start:=binary.LittleEndian.Uint64(b[16:24])
 	length:=binary.LittleEndian.Uint64(b[24:32])
-	if length==0 || length>1<<63-1 || start>1<<63-1-length {return 0,fmt.Errorf("invalid disk extent")}
-	return binary.LittleEndian.Uint32(b[8:12]),nil
+	if length==0 || length>1<<63-1 || start>1<<63-1-length {return extent,fmt.Errorf("invalid disk extent")}
+	return ADCriticalVolumeExtent{DiskNumber:binary.LittleEndian.Uint32(b[8:12]),StartingOffset:start,LengthBytes:length},nil
 }
 
 func inspectVolume(root string) (Target,error) {

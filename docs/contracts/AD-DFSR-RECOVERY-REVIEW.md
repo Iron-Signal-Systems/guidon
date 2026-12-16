@@ -300,6 +300,99 @@ snapshot request, backup completion, file extraction, account-rights
 change or restore is part of this command. The result is not proof of
 system-state capture or authorization.
 
+
+## Read-only critical-volume and partition inventory
+
+`guidon-ad vss-system-state-critical-volumes` runs the existing
+writer/critical-volume/file-declaration planner once and then independently
+observes metadata for the WSB critical volume GUIDs. DC16 has two critical
+volumes and one ordinary source-volume identity. The unlettered System
+Reserved NTFS volume was observed at 500 MiB in the WSB census, but has
+no ordinary source roots. This remains a separate volume-level coverage
+requirement, not permission to read its payload.
+
+- Existing `IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS` validation retains the
+  single disk number, starting byte offset and byte length instead of
+  discarding the geometry. Repeated observations must agree with the
+  previously observed WSB-bound disk number.
+- `GetVolumeInformationW`, `GetDiskFreeSpaceExW`, and
+  `GetVolumePathNamesForVolumeNameW` preserve filesystem type, label,
+  volume serial, filesystem flags, caller-specific space information,
+  and observed drive/mounted-folder paths. No drive letter is needed to
+  query a GUID volume; the destination NTFS requirement is not applied.
+- `GetWindowsDirectoryW` plus the existing metadata-only native path
+  resolver identifies the current Windows directory's actual volume
+  independently of drive letters. It does not identify boot firmware,
+  active BCD contents, or prove that Windows can boot from the volume.
+- For a newly correlated single-disk extent, query
+  [IOCTL_DISK_GET_DRIVE_LAYOUT_EX](https://learn.microsoft.com/windows/win32/api/winioctl/ni-winioctl-ioctl_disk_get_drive_layout_ex)
+  at most once per disk using an existing-device **read-only** handle.
+  The bounded AMD64 parser retains MBR signature and type/boot flag or
+  GPT disk GUID and partition type/identity/attributes. Only a unique
+  exact offset-and-length match on the same disk is a partition identity
+  match. Unused entries and extended container entries are not ordinary
+  partition identities. A dynamic, unknown, raw, missing, overlapping,
+  duplicate, or inconsistent layout remains under review.
+- Independently reported metadata and layout failures are retained.
+  The planner does not substitute a different disk, enumerate all ASR
+  disks, bind an exclusion, or add a source. The source-root and
+  critical-volume inventories are separately observed, not an atomic
+  disk snapshot.
+
+### Critical-volume data dictionary
+
+| Field | Meaning |
+| --- | --- |
+| os_directory / os_volume_state | Native Windows directory and resolved volume, checked against WSB critical inventory |
+| volumes[].metadata.file_system | Native filesystem name, volume label, serial and flags; not filesystem recovery compatibility |
+| volumes[].metadata.space | Native quota-sensitive caller capacity and free bytes; not physical extent length |
+| volumes[].metadata.mount_paths | Observed drive/mounted-folder paths; an observed empty list is distinct from unavailable paths |
+| volumes[].drive_letter_state | Drive letter observed, no letter observed, or observation unavailable |
+| volumes[].extent | Single native disk number, offset and length, checked against prior WSB-bound disk identity |
+| volumes[].partition / partition_state | Exact unique partition correlation or explicit unavailable/mismatch/ambiguous state |
+| disk_layouts | Read-only disk metadata for verified extent disk numbers; MBR/GPT IDs and partition entries, not disk payload |
+| partition_identity_matches | Unique critical extent-to-partition matches, not restorable partitions |
+| critical_volumes_without_source_roots | WSB critical volumes lacking resolved ordinary source-root evidence; exclusions are not sources |
+| volumes_without_drive_letter | Count of volumes with successful mount-path census and no observed letter |
+| volumes[].capture_coverage_state / coverage_state | Always not established in this observation |
+| blockers | Union of existing file-planner review gates and additional volume/partition metadata gaps |
+
+### Native critical-volume code map
+
+- `InspectADSystemStateCriticalVolumePlan`: one existing file plan,
+  OS directory identity and read-only WSB volume metadata correlation.
+- `readSingleDiskExtent` / `decodeSingleDiskExtent`: retain validated
+  extent geometry while preserving the existing `singleDisk` policy.
+- `readADCriticalVolumeMetadata` / `decodeADCriticalVolumeMountPaths`:
+  independent filesystem, space and bounded complete mount-path results.
+- `readADCriticalDiskLayout` / `decodeADCriticalDiskLayout`:
+  bounded read-only layout metadata and explicit AMD64 wire-layout parsing.
+- `correlateADCriticalPartition`: exact partition intersection and
+  duplicate/ambiguous match refusal.
+- `buildADSystemStateCriticalVolumePlan`: scope-limited correlation,
+  disk query cache and review-only state.
+
+```mermaid
+flowchart TD
+    A[Existing writer and WSB file plan] --> B[Critical volume GUIDs]
+    B --> C[Native filesystem space and mount paths]
+    B --> D[Fresh single disk extent]
+    E[Native Windows directory volume] --> F[Critical volume correlation]
+    D --> G{Prior disk identity matches}
+    G -->|Yes| H[Read-only disk layout]
+    G -->|No| I[Review blocker]
+    H --> J[Exact unique partition extent]
+    J --> F
+    C --> F
+    I --> F
+    F --> K[Coverage not established]
+```
+
+No raw disk reads, file extraction, BCD or boot-sector capture, snapshot
+request, partition changes, or restore authorization are introduced by this
+slice. A complete volume-level capture and boot/system recovery contract
+remain outside this inventory observation.
+
 ## Code map
 
 - ad_restore_range.go: verified random access to encrypted object ranges.
@@ -307,6 +400,8 @@ system-state capture or authorization.
 - ad_restore_junction_metadata_windows.go: bounded security/reparse parsing.
 - ad_system_state_plan_windows.go: read-only system-state writer and critical-volume gap report.
 - ad_system_state_file_plan_windows.go: declaration, exclusion, root and mount-boundary gap report.
+- ad_system_state_critical_volumes_windows.go: critical volume and disk/partition gap report.
+- ad_critical_volume_metadata_windows.go and ad_critical_disk_layout_windows.go: bounded native storage metadata.
 - ad/vss_saved_bstr_windows.go: typed saved-document BSTR allocation, bounded wipe and release.
 - ad/ntds_expiration_windows.go: bounded observed-grammar interpretation.
 - ad_restore_requester_review_windows.go: matched requester evidence and inferred expiration review.
