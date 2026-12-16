@@ -114,11 +114,60 @@ pointer reconstruction flagged by Go static analysis without dropping
 the native memory cleanup or changing writer, requester, or recovery
 authorization behavior.
 
+## Read-only system-state coverage planner
+
+The DC16 Server 2016 census observed 11 writers, including 10 reporting
+system-state usage (the existing core candidate includes three). Nineteen
+components had the generic NOT_SYSTEM_STATE exclusion flag clear; one System
+Writer component (Win32 Services Files) explicitly excluded itself via
+VSS_CF_NOT_SYSTEM_STATE. These counts are flags, not an executable selection
+or proof of capture. The WSB provider observed the unlettered System
+Reserved and C: critical volumes. ASR separately declared four volumes,
+four disks, an ASR component and BCD. Its disk/volume inventory is not
+authority to read all disks or overwrite any disk during restoration.
+
+The `guidon-ad vss-system-state-plan` command reuses native VSS metadata
+discovery, the bounded WSB critical-volume query and native single-disk
+extent validation. The two observations are separately timestamped.
+The existing signed AD core capture policy and candidate format are not
+changed. No component is added to a requester and no capture, staging,
+restore or destination write is initiated. WSB provider failures, malformed
+inventories, invalid critical volume IDs, and unsupported disk extents
+are errors, not successful empty reports.
+
+- [System-state writer inclusion and additional files](https://learn.microsoft.com/windows/win32/vss/locating-additional-system-files)
+- [VSS component flags](https://learn.microsoft.com/windows/win32/api/vswriter/ne-vswriter-vss_component_flags)
+- [ASR recovery metadata and critical extent selection](https://learn.microsoft.com/windows/win32/vss/using-vss-automated-system-recovery-for-disaster-recovery)
+
+### Planner boundaries and data dictionary
+
+| Field | Meaning |
+| --- | --- |
+| system_state_writers | Native usage 1 or 2, independent of component selectability |
+| ad_core_candidate_writers | Current existing AD core policy result, not the contents of a prior package |
+| additional_system_state_writers | System-state writers outside that current core selection |
+| flag_required_components | Components with system-state usage and NOT_SYSTEM_STATE bit clear; ASR included only as metadata accounting |
+| flag_excluded_components | Components whose system-state writer sets NOT_SYSTEM_STATE |
+| writers[].components[].disposition | Observed file-declaration, flag, ASR-shape or review classification; not AddComponent instructions |
+| critical_volumes | WSB volume GUID roots plus native disk number; no drive-letter inference |
+| asr_critical_volume_matches | Critical volume GUIDs with a flag-required ASR volume observation |
+| asr_critical_disk_matches | Distinct critical disk numbers with flag-required ASR disk observations |
+| required_dependency_edges | Dependencies declared by flag-required components; unresolved or outside-required targets explicitly reported |
+| blockers | Fixed review conditions; payload, special files, exclusions, ASR and restore coverage remain unestablished |
+
+The ASR parser recognizes the observed logical-path/name shapes solely
+to correlate identities. Unrecognized shapes, unmatched critical volumes
+or disks, ambiguous required writers, unknown flags, and unresolved
+dependencies remain explicit review barriers. Generic flags do not
+alone establish ASR selection, dependency closure, metadata-only writer
+handling, source file coverage, or bootable restoration.
+
 ## Code map
 
 - ad_restore_range.go: verified random access to encrypted object ranges.
 - ad_restore_preflight_windows.go: read-only tree, stream and junction census.
 - ad_restore_junction_metadata_windows.go: bounded security/reparse parsing.
+- ad_system_state_plan_windows.go: read-only system-state writer and critical-volume gap report.
 - ad/vss_saved_bstr_windows.go: typed saved-document BSTR allocation, bounded wipe and release.
 - ad/ntds_expiration_windows.go: bounded observed-grammar interpretation.
 - ad_restore_requester_review_windows.go: matched requester evidence and inferred expiration review.
