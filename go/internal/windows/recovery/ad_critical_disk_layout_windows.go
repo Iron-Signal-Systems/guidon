@@ -8,7 +8,6 @@ import (
 	"encoding/binary"
 	"fmt"
 	"runtime"
-	"syscall"
 )
 
 // Windows SDK winioctl.h, AMD64 ABI: DRIVE_LAYOUT_INFORMATION_EX
@@ -16,10 +15,6 @@ import (
 // https://learn.microsoft.com/windows/win32/api/winioctl/ns-winioctl-drive_layout_information_ex
 // https://learn.microsoft.com/windows/win32/api/winioctl/ns-winioctl-partition_information_ex
 const (
-	ioctlDiskGetDriveLayoutEx = 0x00070050
-	adDiskLayoutHeaderBytes = 48
-	adDiskPartitionEntryBytes = 144
-	adDiskPartitionLimit = 1024
 	adPartitionMBR = 0
 	adPartitionGPT = 1
 	adPartitionRAW = 2
@@ -52,46 +47,31 @@ type ADCriticalDiskPartition struct {
 	GPTAttributes    *uint64 `json:"gpt_attributes,omitempty"`
 }
 
-// readADCriticalDiskLayout opens only the already-observed disk number with
-// read access and issues the fixed GET_DRIVE_LAYOUT_EX metadata request.
-// No ReadFile, write access, partition changes, locks or dismounts occur.
-// https://learn.microsoft.com/windows/win32/api/winioctl/ni-winioctl-ioctl_disk_get_drive_layout_ex
+// readADCriticalDiskLayout reuses the existing bounded native disk metadata
+// query. Its stricter observation decoder is separate from the existing
+// capture-layout contract, which remains unchanged.
+// https://learn.microsoft.com/windows/win32/api/winioctl/ni-winioctl_disk_get_drive_layout_ex
 func readADCriticalDiskLayout(disk uint32) (ADCriticalDiskLayout, error) {
 	if runtime.GOARCH != "amd64" {
 		return ADCriticalDiskLayout{}, fmt.Errorf("unsupported disk layout ABI")
 	}
-	path, err := syscall.UTF16PtrFromString(fmt.Sprintf(`\\.\PhysicalDrive%d`, disk))
+	buf, err := readDiskLayoutMetadata(disk)
 	if err != nil {
 		return ADCriticalDiskLayout{}, err
 	}
-	h, err := syscall.CreateFile(path, syscall.GENERIC_READ,
-		syscall.FILE_SHARE_READ|syscall.FILE_SHARE_WRITE, nil, syscall.OPEN_EXISTING, 0, 0)
-	runtime.KeepAlive(path)
-	if err != nil {
-		return ADCriticalDiskLayout{}, fmt.Errorf("open critical disk layout metadata: %w", err)
-	}
-	defer syscall.CloseHandle(h)
-	// A fixed bounded buffer covers ordinary MBR and GPT layouts. A driver
-	// demanding more space is a review failure, not a partial success.
-	buf := make([]byte, adDiskLayoutHeaderBytes+adDiskPartitionLimit*adDiskPartitionEntryBytes)
-	var returned uint32
-	if err := syscall.DeviceIoControl(h, ioctlDiskGetDriveLayoutEx, nil, 0,
-		&buf[0], uint32(len(buf)), &returned, nil); err != nil {
-		return ADCriticalDiskLayout{}, fmt.Errorf("read critical disk layout metadata: %w", err)
-	}
-	return decodeADCriticalDiskLayout(disk, buf, returned)
+	return decodeADCriticalDiskLayout(disk, buf, uint32(len(buf)))
 }
 
 func decodeADCriticalDiskLayout(disk uint32, buf []byte, returned uint32) (ADCriticalDiskLayout, error) {
 	var out ADCriticalDiskLayout
-	if returned < adDiskLayoutHeaderBytes || uint64(returned) > uint64(len(buf)) ||
-		returned > adDiskLayoutHeaderBytes+adDiskPartitionLimit*adDiskPartitionEntryBytes {
+	if returned < layoutHeaderBytes || uint64(returned) > uint64(len(buf)) ||
+		returned > layoutHeaderBytes+maxPartitions*partitionEntryBytes {
 		return out, fmt.Errorf("invalid disk layout returned length")
 	}
 	b := buf[:returned]
 	style := binary.LittleEndian.Uint32(b[:4])
 	count := binary.LittleEndian.Uint32(b[4:8])
-	if count > adDiskPartitionLimit || uint64(adDiskLayoutHeaderBytes)+uint64(count)*adDiskPartitionEntryBytes > uint64(returned) {
+	if count > maxPartitions || uint64(layoutHeaderBytes)+uint64(count)*partitionEntryBytes > uint64(returned) {
 		return out, fmt.Errorf("invalid disk layout partition count")
 	}
 	out = ADCriticalDiskLayout{DiskNumber: disk, NativePartitionCount: count, Partitions: []ADCriticalDiskPartition{}}
@@ -102,7 +82,7 @@ func decodeADCriticalDiskLayout(disk uint32, buf []byte, returned uint32) (ADCri
 		out.MBRSignature = &sig
 	case adPartitionGPT:
 		out.Style = "gpt"
-		out.GPTDiskID = adDiskGUID(b[8:24])
+		out.GPTDiskID = layoutGUID(b[8:24])
 		if out.GPTDiskID == adZeroGUID {
 			return ADCriticalDiskLayout{}, fmt.Errorf("zero GPT disk identity")
 		}
@@ -124,8 +104,8 @@ func decodeADCriticalDiskLayout(disk uint32, buf []byte, returned uint32) (ADCri
 	numbers := map[uint32]bool{}
 	gptIDs := map[string]bool{}
 	for i := uint32(0); i < count; i++ {
-		at := adDiskLayoutHeaderBytes + int(i)*adDiskPartitionEntryBytes
-		p := b[at:at+adDiskPartitionEntryBytes]
+		at := layoutHeaderBytes + int(i)*partitionEntryBytes
+		p := b[at:at+partitionEntryBytes]
 		entryStyle := binary.LittleEndian.Uint32(p[:4])
 		start := binary.LittleEndian.Uint64(p[8:16])
 		length := binary.LittleEndian.Uint64(p[16:24])
@@ -137,7 +117,7 @@ func decodeADCriticalDiskLayout(disk uint32, buf []byte, returned uint32) (ADCri
 			continue
 		}
 		if style == adPartitionGPT && (entryStyle == adPartitionGPT || entryStyle == adPartitionRAW) &&
-			adDiskGUID(p[32:48]) == adZeroGUID && length == 0 && number == 0 {
+			layoutGUID(p[32:48]) == adZeroGUID && length == 0 && number == 0 {
 			continue
 		}
 		if entryStyle != style || !validADPartitionRange(start, length) {
@@ -166,8 +146,8 @@ func decodeADCriticalDiskLayout(disk uint32, buf []byte, returned uint32) (ADCri
 				}
 			}
 		case adPartitionGPT:
-			entry.GPTPartitionType = adDiskGUID(p[32:48])
-			entry.GPTPartitionID = adDiskGUID(p[48:64])
+			entry.GPTPartitionType = layoutGUID(p[32:48])
+			entry.GPTPartitionID = layoutGUID(p[48:64])
 			if entry.GPTPartitionType == adZeroGUID || entry.GPTPartitionID == adZeroGUID ||
 				gptIDs[entry.GPTPartitionID] {
 				return ADCriticalDiskLayout{}, fmt.Errorf("invalid or duplicate GPT partition identity")
@@ -181,8 +161,8 @@ func decodeADCriticalDiskLayout(disk uint32, buf []byte, returned uint32) (ADCri
 				return ADCriticalDiskLayout{}, fmt.Errorf("GPT partition outside usable range")
 			}
 			switch entry.GPTPartitionType {
-			case "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7", // Basic data
-				"c12a7328-f81f-11d2-ba4b-00a0c93ec93b", // EFI system
+			case basicDataGUID, // Basic data
+				efiGUID, // EFI system
 				"de94bba4-06d1-4d40-a16a-bfd50179d6ac": // Windows recovery
 			default:
 				entry.EntryState = "partition_type_requires_review"
@@ -206,13 +186,6 @@ func decodeADCriticalDiskLayout(disk uint32, buf []byte, returned uint32) (ADCri
 // values encoded as unsigned, and overflowing endpoints before matching.
 func validADPartitionRange(start, length uint64) bool {
 	return length != 0 && length <= 1<<63-1 && start <= 1<<63-1-length
-}
-
-// adDiskGUID converts a Windows GUID's little-endian numeric fields.
-// Callers supply a validated 16-byte slice of the native layout buffer.
-func adDiskGUID(b []byte) string {
-	return fmt.Sprintf("%08x-%04x-%04x-%x-%x", binary.LittleEndian.Uint32(b[:4]),
-		binary.LittleEndian.Uint16(b[4:6]), binary.LittleEndian.Uint16(b[6:8]), b[8:10], b[10:16])
 }
 
 // correlateADCriticalPartition requires an exact, unique non-container

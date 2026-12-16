@@ -7,25 +7,37 @@ package recovery
 import (
 	"encoding/binary"
 	"fmt"
+	"runtime"
 	"syscall"
 )
 
 const ioctlDiskGetDriveLayoutEx=0x00070050
 
 func inspectDiskLayout(disk uint32) (DiskLayout,error) {
-	var l DiskLayout
+	buf,err:=readDiskLayoutMetadata(disk)
+	if err!=nil {return DiskLayout{},err}
+	return decodeLayout(disk,buf)
+}
+
+// readDiskLayoutMetadata is the shared bounded native query. Both the
+// existing capture-layout decoder and the observation-only AD decoder
+// consume the same GET_DRIVE_LAYOUT_EX buffer with their separate policies.
+// Access zero permits the metadata IOCTL without requesting raw data read
+// or write access; no ReadFile, lock, dismount or layout change is performed.
+func readDiskLayoutMetadata(disk uint32) ([]byte,error) {
 	path,err:=syscall.UTF16PtrFromString(fmt.Sprintf(`\\.\PhysicalDrive%d`,disk))
-	if err!=nil {return l,err}
+	if err!=nil {return nil,err}
 	handle,err:=syscall.CreateFile(path,0,syscall.FILE_SHARE_READ|syscall.FILE_SHARE_WRITE,nil,syscall.OPEN_EXISTING,0,0)
-	if err!=nil {return l,fmt.Errorf("open physical disk %d: %w",disk,err)}
+	runtime.KeepAlive(path)
+	if err!=nil {return nil,fmt.Errorf("open physical disk %d: %w",disk,err)}
 	defer syscall.CloseHandle(handle)
 	buf:=make([]byte,layoutHeaderBytes+maxPartitions*partitionEntryBytes)
 	var n uint32
 	if err:=syscall.DeviceIoControl(handle,ioctlDiskGetDriveLayoutEx,nil,0,&buf[0],uint32(len(buf)),&n,nil);err!=nil {
-		return l,fmt.Errorf("disk %d layout: %w",disk,err)
+		return nil,fmt.Errorf("disk %d layout: %w",disk,err)
 	}
-	if n>uint32(len(buf)) {return l,fmt.Errorf("oversized disk layout")}
-	return decodeLayout(disk,buf[:n])
+	if n>uint32(len(buf)) {return nil,fmt.Errorf("oversized disk layout")}
+	return buf[:n],nil
 }
 
 func destinationExtent(guid string) (uint32,uint64,uint64,error) {

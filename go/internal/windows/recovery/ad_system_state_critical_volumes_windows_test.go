@@ -118,12 +118,38 @@ func TestADCriticalDiskLayout(t *testing.T) {
 	t.Log("CRITICAL_DISK_LAYOUT_FIXTURE_PASS mbr=true gpt=true raw_held=true exact_extent_only=true")
 }
 
+// The two decoders share native buffer bounds and query code. Preserve
+// existing capture-layout identity and geometry for the ordinary cases,
+// without importing AD observation disposition into the capture contract.
+func TestADCriticalSharedLayoutDecoder(t *testing.T) {
+	for _, b := range [][]byte{adTestDiskLayoutMBR(), adTestDiskLayoutGPT()} {
+		capture, err := decodeLayout(0, b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		observed, err := decodeADCriticalDiskLayout(0, b, uint32(len(b)))
+		if err != nil || len(capture.Partitions) != len(observed.Partitions) ||
+			capture.DiskNumber != observed.DiskNumber {
+			t.Fatalf("shared layout decode mismatch: %+v %+v %v", capture, observed, err)
+		}
+		for i, p := range capture.Partitions {
+			q := observed.Partitions[i]
+			if p.Number != q.PartitionNumber || p.Offset != q.StartingOffset || p.Length != q.LengthBytes {
+				t.Fatal("existing capture-layout geometry changed")
+			}
+			if capture.Style == "GPT" && (p.PartitionID != q.GPTPartitionID || p.TypeID != q.GPTPartitionType) {
+				t.Fatal("existing GPT partition identity changed")
+			}
+		}
+	}
+}
+
 func TestADCriticalDiskLayoutRefusals(t *testing.T) {
 	for _, change := range []func([]byte) uint32{
 		func(b []byte) uint32 { return 47 },
 		func(b []byte) uint32 { return uint32(len(b)-1) },
 		func(b []byte) uint32 { return uint32(len(b)+1) },
-		func(b []byte) uint32 { binary.LittleEndian.PutUint32(b[4:8], 1025); return uint32(len(b)) },
+		func(b []byte) uint32 { binary.LittleEndian.PutUint32(b[4:8], maxPartitions+1); return uint32(len(b)) },
 		func(b []byte) uint32 { binary.LittleEndian.PutUint64(b[48+16:48+24], ^uint64(0)); return uint32(len(b)) },
 		func(b []byte) uint32 { b[48+33] = 2; return uint32(len(b)) },
 		func(b []byte) uint32 { binary.LittleEndian.PutUint32(b[48+144+24:48+144+28], 1); return uint32(len(b)) },

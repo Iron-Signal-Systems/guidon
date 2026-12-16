@@ -326,8 +326,11 @@ requirement, not permission to read its payload.
   active BCD contents, or prove that Windows can boot from the volume.
 - For a newly correlated single-disk extent, query
   [IOCTL_DISK_GET_DRIVE_LAYOUT_EX](https://learn.microsoft.com/windows/win32/api/winioctl/ni-winioctl-ioctl_disk_get_drive_layout_ex)
-  at most once per disk using an existing-device **read-only** handle.
-  The bounded AMD64 parser retains MBR signature and type/boot flag or
+  at most once per disk through the existing bounded metadata query
+  (`readDiskLayoutMetadata`, zero desired access). The shared native
+  reader, ABI sizes and 256-entry limit remain unchanged; the narrower
+  observation decoder is separate from the existing capture-layout
+  decoder and destination policy. The AMD64 parser retains MBR signature and type/boot flag or
   GPT disk GUID and partition type/identity/attributes. Only a unique
   exact offset-and-length match on the same disk is a partition identity
   match. Unused entries and extended container entries are not ordinary
@@ -365,8 +368,11 @@ requirement, not permission to read its payload.
   extent geometry while preserving the existing `singleDisk` policy.
 - `readADCriticalVolumeMetadata` / `decodeADCriticalVolumeMountPaths`:
   independent filesystem, space and bounded complete mount-path results.
-- `readADCriticalDiskLayout` / `decodeADCriticalDiskLayout`:
-  bounded read-only layout metadata and explicit AMD64 wire-layout parsing.
+- `readDiskLayoutMetadata` / `readADCriticalDiskLayout`:
+  shared bounded native query and observation-only wrapper.
+- `decodeADCriticalDiskLayout`: explicit AMD64 observation decoding,
+  reusing the existing layout bounds and GUID decoder without changing
+  `decodeLayout` or destination policy.
 - `correlateADCriticalPartition`: exact partition intersection and
   duplicate/ambiguous match refusal.
 - `buildADSystemStateCriticalVolumePlan`: scope-limited correlation,
