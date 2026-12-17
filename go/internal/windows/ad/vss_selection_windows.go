@@ -160,6 +160,27 @@ func componentPathParts(path, name string) ([]string, error) {
 // when they are themselves nonselectable.
 // https://learn.microsoft.com/windows/win32/vss/working-with-selectability-for-backup
 func classifyWholeWriter(w VSSWriterObservation) ([]ADComponentCandidate, error) {
+	return classifyWriterSelection(w, nil)
+}
+
+// ClassifyVSSWriterComponentSelection models exact requested components and
+// mandatory/implicit inclusions without calling AddComponent. An empty
+// request does not participate in the writer.
+func ClassifyVSSWriterComponentSelection(w VSSWriterObservation, required []VSSComponentRef) ([]ADComponentCandidate, error) {
+	wanted := make(map[VSSComponentRef]bool, len(required))
+	for _, ref := range required {
+		if wanted[ref] {
+			return nil, fmt.Errorf("duplicate requested component")
+		}
+		wanted[ref] = true
+	}
+	return classifyWriterSelection(w, wanted)
+}
+
+func classifyWriterSelection(w VSSWriterObservation, wanted map[VSSComponentRef]bool) ([]ADComponentCandidate, error) {
+	if w.Details == nil || len(w.Details.Components) > 65536 {
+		return nil, fmt.Errorf("missing or oversized component inventory")
+	}
 	byPath := make(map[string]int)
 	parts := make([][]string, len(w.Details.Components))
 	out := make([]ADComponentCandidate, 0, len(parts))
@@ -181,13 +202,50 @@ func classifyWholeWriter(w VSSWriterObservation) ([]ADComponentCandidate, error)
 			Ref: VSSComponentRef{w.WriterID, w.InstanceID, c.LogicalPath, c.Name},
 			Type: c.Type,
 			Selectable: c.Selectable,
-			Inclusion: "explicit_candidate",
+			Inclusion: "not_selected",
 		})
 	}
+	nearest := make([]int, len(parts))
+	anchors := make([]bool, len(parts))
+	matched := 0
+	// A nonselectable requested child requires its nearest selectable
+	// ancestor. Explicit selection of that ancestor includes descendants.
 	for i, p := range parts {
+		nearest[i] = -1
 		for depth := 1; depth < len(p); depth++ {
 			ancestor, ok := byPath[strings.ToUpper(strings.Join(p[:depth], "\\"))]
 			if ok && out[ancestor].Selectable {
+				nearest[i] = ancestor
+			}
+		}
+		if wanted == nil || wanted[out[i].Ref] {
+			matched++
+			if out[i].Selectable || nearest[i] == -1 {
+				anchors[i] = true
+			} else {
+				anchors[nearest[i]] = true
+			}
+		}
+	}
+	if wanted != nil && matched != len(wanted) {
+		return nil, fmt.Errorf("requested component not observed in writer")
+	}
+	// Participating writers must include nonselectable components with
+	// no selectable ancestor, even when they were not requested.
+	if matched > 0 {
+		for i := range out {
+			if !out[i].Selectable && nearest[i] == -1 {
+				anchors[i] = true
+			}
+		}
+	}
+	for i, p := range parts {
+		if anchors[i] {
+			out[i].Inclusion = "explicit_candidate"
+		}
+		for depth := 1; depth < len(p); depth++ {
+			ancestor, ok := byPath[strings.ToUpper(strings.Join(p[:depth], "\\"))]
+			if ok && out[ancestor].Selectable && anchors[ancestor] {
 				ref := out[ancestor].Ref
 				out[i].Ancestor = &ref
 				out[i].Inclusion = "implicit_under_selectable_ancestor"

@@ -15,7 +15,7 @@ import (
 )
 
 func main() {
-	const usage = "usage: guidon-ad discover|topology|metadata|vss-writers|vss-components|vss-scope|vss-ad-selection|vss-ad-plan|vss-system-state-plan|vss-system-state-file-plan|vss-system-state-critical-volumes|vss-system-state-volume-preflight|vss-system-state-snapshot-fixture|vss-ad-boundaries|vss-ad-files|ad-services|ad-capture-contract|ad-scope-digests|ad-metadata-preview"
+	const usage = "usage: guidon-ad discover|topology|metadata|vss-writers|vss-components|vss-scope|vss-ad-selection|vss-ad-plan|vss-system-state-plan|vss-system-state-file-plan|vss-system-state-critical-volumes|vss-system-state-volume-preflight|vss-system-state-capture-scope|vss-system-state-snapshot-fixture|vss-ad-boundaries|vss-ad-files|ad-services|ad-capture-contract|ad-scope-digests|ad-metadata-preview"
 	if len(os.Args)>1 && os.Args[1]=="vss-system-state-snapshot-fixture" {
 		os.Exit(runSystemStateSnapshotFixtureCLI(os.Args[2:]))
 	}
@@ -81,6 +81,8 @@ func main() {
 		result, err = recovery.InspectADSystemStateCriticalVolumePlan()
 	case "vss-system-state-volume-preflight":
 		result, err = recovery.InspectADSystemStateVolumePreflight()
+	case "vss-system-state-capture-scope":
+		result, err = recovery.InspectADSystemStateCaptureScope()
 	case "vss-ad-boundaries":
 		result, err = recovery.InspectADRecoveryBoundaries()
 	case "vss-ad-files":

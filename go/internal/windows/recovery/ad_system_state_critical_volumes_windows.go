@@ -67,22 +67,28 @@ func InspectADSystemStateCriticalVolumePlan() (ADSystemStateCriticalVolumePlan, 
 // Reuse the same already-observed writer inventory when the caller also
 // needs a capability review within the native VSS requester lifetime.
 func inspectADSystemStateCriticalVolumePlan(inventory ad.VSSInventory) (ADSystemStateCriticalVolumePlan, error) {
+	_, out, err := inspectADSystemStateFileAndCriticalPlan(inventory)
+	return out, err
+}
+
+// Reuse the same observed writer and critical-volume census in both plans.
+func inspectADSystemStateFileAndCriticalPlan(inventory ad.VSSInventory) (ADSystemStateFilePlan, ADSystemStateCriticalVolumePlan, error) {
 	critical, err := providerCriticalVolumes()
 	if err != nil {
-		return ADSystemStateCriticalVolumePlan{}, err
+		return ADSystemStateFilePlan{}, ADSystemStateCriticalVolumePlan{}, err
 	}
 	filePlan, err := buildADSystemStateFilePlan(inventory, critical, time.Now().UTC(),
 		expandSourcePath, resolveSource, enumerateADMountedFolders)
 	if err != nil {
-		return ADSystemStateCriticalVolumePlan{}, err
+		return filePlan, ADSystemStateCriticalVolumePlan{}, err
 	}
-	osDir := observeADOperatingSystemDirectory()
-	out, err := buildADSystemStateCriticalVolumePlan(filePlan, osDir, readADCriticalVolumeMetadata,
-		readSingleDiskExtent, readADCriticalDiskLayout)
+	filePlan.ObservedUTC = time.Now().UTC()
+	out, err := buildADSystemStateCriticalVolumePlan(filePlan, observeADOperatingSystemDirectory(),
+		readADCriticalVolumeMetadata, readSingleDiskExtent, readADCriticalDiskLayout)
 	if err == nil {
 		out.ObservedUTC = time.Now().UTC()
 	}
-	return out, err
+	return filePlan, out, err
 }
 
 // Observe the directory supplied by Windows rather than assuming C: is

@@ -594,6 +594,80 @@ flowchart TD
     H --> I[Lab result only - no AD capture authority]
 ```
 
+## System-state candidate capture-scope review
+
+The read-only `guidon-ad vss-system-state-capture-scope` command reuses
+a single native writer inventory and the WSB/ASR/partition/VSS capability
+review. It models component-mode selection before any requester operation
+can be admitted. The successful two-volume no-writer fixture is independent
+evidence of snapshot lifecycle only; it did not coordinate writers.
+
+- Required ordinary components seed the candidate; the not-system-state
+  flag is not a global file-exclusion rule.
+- A required nonselectable component requires its nearest selectable
+  ancestor, or mandatory writer-level inclusion. Selected ancestors include
+  descendants. Unrequested inclusions and dependencies outside the candidate
+  are blockers, never silent authorization.
+- ASR root, BCD and exact critical volume/disk entries are metadata
+  candidates. Other observed disks are metadata candidates only, with
+  restore-exclusion review required; noncritical ASR volume entries are
+  held pending explicit scope review. No ASR entry authorizes a raw read
+  or partition mutation.
+- BCD declarations require separate file coverage in addition to ASR
+  metadata. Observe exact declared roots only; missing roots, noncritical
+  mappings, alternate locations and incomplete declaration shape remain
+  review gates. No live data fallback.
+- FULL backup/snapshot mask bits and created-during-backup are observations,
+  not permission to choose a VSS backup type, omit files, or read live data.
+  The existing AD-core signed policy stays unchanged.
+- Retain the entire exclusion inventory, explicit licensing/DRM holds,
+  critical volume requirements, and all previous blockers. Neither
+  per-volume support nor candidate closure is system-state coverage.
+
+References: [component selectability](https://learn.microsoft.com/windows/win32/vss/working-with-selectability-for-backup),
+[ASR](https://learn.microsoft.com/windows/win32/vss/using-vss-automated-system-recovery-for-disaster-recovery),
+[system-state files](https://learn.microsoft.com/windows/win32/vss/locating-additional-system-files),
+[backup type mask](https://learn.microsoft.com/windows/win32/api/vswriter/ne-vswriter-vss_file_spec_backup_type).
+
+| Field | Interpretation |
+| --- | --- |
+| components[].ref | Exact writer class, instance, logical path and component name |
+| components[].candidate_wanted / flag_required | Candidate requirement vs native system-state flag rule |
+| components[].inclusion / ancestor | Modeled explicit, implicit or not-selected disposition |
+| component_counts.unrequested_inclusions | Mandatory or implicit inclusions outside the candidate |
+| dependencies[].scope_state | Included target, unresolved, or outside candidate |
+| declarations[].index | Zero-based index in file_plan.declarations |
+| declarations[].disposition / mask_state | Review role and observed FULL-mask interpretation |
+| bcd_roots | Bounded metadata-only root observations, separate from ordinary file plan |
+| volume_preflight | Exact preflight from the same native inventory |
+| coverage_state / capture_state / authorization_state | Not established / not performed / not performed |
+
+### Capture-scope code map
+
+- `ClassifyVSSWriterComponentSelection`: shared exact hierarchy closure
+  with unchanged all-component AD-core behavior.
+- `inspectADSystemStateFileAndCriticalPlan`: shared file and critical census.
+- `InspectADSystemStateCaptureScope`: native read-only entry point.
+- `buildADSystemStateCaptureScope`: requirement and inclusion accounting,
+  cross-scope dependencies, exact declaration dispositions and BCD root review.
+- `interpretADSystemStateFullMask`: bounded native mask interpretation.
+- `TestVSSWriterComponentScope`, `TestADSystemStateCaptureScope` and
+  `TestADSystemStateFullMask`: hierarchy, dependencies, held volumes,
+  forced inclusions, BCD roots, masks and non-authorizing policy fixtures.
+
+```mermaid
+flowchart TD
+    A[Single writer and critical volume census] --> B[Required component candidate]
+    A --> C[Exact critical VSS capability]
+    B --> D[Mandatory and implicit inclusion closure]
+    D --> E[Dependency and scope conflict review]
+    A --> F[All file and exclusion declarations]
+    F --> G[Declaration roles, backup masks, BCD root review]
+    C --> H[Non-authorizing review report]
+    E --> H
+    G --> H
+```
+
 ## Code map
 
 - ad_restore_range.go: verified random access to encrypted object ranges.
