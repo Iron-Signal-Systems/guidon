@@ -143,12 +143,17 @@ func validADShadowDevice(s string)bool{
 	return true
 }
 
-func validateADSnapshotMapping(m adSnapshotMapping,set,id syscall.GUID,volume string,count int)error{
+func validateADSnapshotMappingIdentity(m adSnapshotMapping,set,id syscall.GUID,volume string,count int)error{
 	if set==(syscall.GUID{})||id==(syscall.GUID{})||m.Set!=set||m.Snapshot!=id||
 		m.Provider==(syscall.GUID{})||!strings.EqualFold(m.Volume,volume)||m.Count!=int32(count)||
 		m.State!=vssSnapshotCreated||m.Created<=0||!validADShadowDevice(m.Device){
 		return fmt.Errorf("VSS snapshot identity, source, device or state mismatch")
 	}
+	return nil
+}
+
+func validateADSnapshotMapping(m adSnapshotMapping,set,id syscall.GUID,volume string,count int)error{
+	if err:=validateADSnapshotMappingIdentity(m,set,id,volume,count);err!=nil{return err}
 	// No persistent, exposed, no-writers, imported or transportable set.
 	if uint32(m.Attributes)&(0x1|0x4|0x8|0x10|0x20|0x80000|0x100000|0x200000)!=0{
 		return fmt.Errorf("unexpected VSS snapshot attributes %#x",uint32(m.Attributes))
@@ -248,17 +253,9 @@ func (r *adCopyRequester) deleteOwnedSnapshot(volume string,id syscall.GUID)erro
 // https://learn.microsoft.com/windows/win32/api/vss/ne-vss-vss_snapshot_context
 func VerifyADHistoricalSnapshotAbsence(ids []ADCopySnapshot)error{
 	if len(ids)==0||len(ids)>64{return fmt.Errorf("invalid historical snapshot member count")}
-	dir,err:=systemDirectory()
+	q,err:=openADContextRequester(0xffffffff)
 	if err!=nil{return err}
-	create:=syscall.NewLazyDLL(filepath.Join(dir,"vssapi.dll")).NewProc("CreateVssBackupComponentsInternal")
-	if err:=create.Find();err!=nil{return err}
-	q:=&adCopyRequester{}
-	hr,_,_:=create.Call(uintptr(unsafe.Pointer(&q.backup)))
-	if err:=vssOK("Create historical query requester",hr);err!=nil{return err}
-	if q.backup==nil||q.backup.vtable==nil{return fmt.Errorf("null historical query requester")}
 	defer q.backup.release()
-	if err:=vssOK("Initialize historical query",q.call(vssInitializeForBackup,0));err!=nil{return err}
-	if err:=vssOK("Set historical query context",q.call(vssSetContext,0xffffffff));err!=nil{return err}
 	for _,member:=range ids{
 		id,err:=parseADNativeGUID(member.SnapshotID)
 		if err!=nil{return err}

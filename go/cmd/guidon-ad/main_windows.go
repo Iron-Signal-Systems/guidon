@@ -15,7 +15,10 @@ import (
 )
 
 func main() {
-	const usage = "usage: guidon-ad discover|topology|metadata|vss-writers|vss-components|vss-scope|vss-ad-selection|vss-ad-plan|vss-system-state-plan|vss-system-state-file-plan|vss-system-state-critical-volumes|vss-system-state-volume-preflight|vss-ad-boundaries|vss-ad-files|ad-services|ad-capture-contract|ad-scope-digests|ad-metadata-preview"
+	const usage = "usage: guidon-ad discover|topology|metadata|vss-writers|vss-components|vss-scope|vss-ad-selection|vss-ad-plan|vss-system-state-plan|vss-system-state-file-plan|vss-system-state-critical-volumes|vss-system-state-volume-preflight|vss-system-state-snapshot-fixture|vss-ad-boundaries|vss-ad-files|ad-services|ad-capture-contract|ad-scope-digests|ad-metadata-preview"
+	if len(os.Args)>1 && os.Args[1]=="vss-system-state-snapshot-fixture" {
+		os.Exit(runSystemStateSnapshotFixtureCLI(os.Args[2:]))
+	}
 	if len(os.Args)>1 && os.Args[1]=="ad-scope-digests" {
 		if len(os.Args)!=3{fmt.Fprintln(os.Stderr,"usage: guidon-ad ad-scope-digests <reviewed contract JSON>");os.Exit(2)}
 		info,err:=os.Stat(os.Args[2])

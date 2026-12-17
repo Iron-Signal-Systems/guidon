@@ -487,6 +487,113 @@ flowchart TD
     G --> H[No snapshot set or capture approved]
 ```
 
+
+## Isolated operator-driven no-writer critical-volume snapshot fixture
+
+This laboratory test is separate from the production capture requester,
+signed AD candidate, and every read-only discovery command.
+`guidon-ad vss-system-state-snapshot-fixture` requires the explicit
+`-confirm-no-writer-snapshot-test` flag, expected lab hostname, exactly two
+expected canonical critical-volume GUID roots, and a new operator-selected
+absolute local JSON evidence path. Never automate this on a production DC
+or run it concurrently with another backup. The cooperative shared Guidon
+capture mutex excludes concurrent Guidon operations, not other vendors.
+
+The same live WSB/ASR/native partition planner must account for both
+expected volumes with distinct matching extents, the OS volume in the
+critical inventory, no unresolved ordinary source roots and no source
+volume outside the critical inventory. No fallback to a subset is allowed.
+The operator's current interactive token SID owns the existing shared
+mutex; service tokens are refused. No privilege assignment is changed.
+
+The initial VSS requester gathers Identify metadata only. On the same
+locked COM apartment a second requester uses
+[VSS_CTX_FILE_SHARE_BACKUP](https://learn.microsoft.com/windows/win32/api/vss/ne-vss-vss_snapshot_context):
+nonpersistent, auto-release, without participating writers. Reuse the
+existing exact GUID validation, IsVolumeSupported binding, set-definition
+and mapping identity validation. Query support again in the actual
+no-writer context. Record the two returned member IDs and common set ID
+in a create-only, file-synchronized, closed operator evidence file
+**before** DoSnapshotSet. This is not an admitted Job journal or a claim
+of directory or crash durability. Preserve evidence on any failure.
+
+DoSnapshotSet must report async completion before reading snapshot
+properties by exact ID. Require both original GUID roots, exact matching
+set and member IDs, distinct local shadow devices, member count two,
+nonzero provider IDs, created state, and the NO_WRITERS attribute.
+Refuse persistent, no-auto-release, accessible/exposed, imported or
+transportable snapshots. The existing writer-coordinated mapping policy
+continues to refuse NO_WRITERS. No shadow payload is opened.
+
+Abort an incomplete definition/creation on the no-writers object on
+failure, following the
+[AbortBackup contract](https://learn.microsoft.com/windows/win32/api/vsbackup/nf-vsbackup-ivssbackupcomponents-abortbackup).
+Use existing exact-member cleanup (non-forced, matching original volume
+and set), release the lab requester, and independently query the exact
+IDs from a separate all-context requester. Cleanup never enumerates or
+deletes arbitrary snapshots. A cleanup error or missing independent
+absence observation prevents PASS, even if creation and mapping succeeded.
+After async failure or process loss, absence is only a point-in-time
+observation. Retain the evidence and reconcile before another attempt.
+
+This fixture proves only that a native no-writer snapshot set was
+observed and its owned members were absent after release. It does not
+prove a writer-consistent AD snapshot set, boot recovery coverage,
+system-state capture/compatibility, or restore eligibility. The production
+capture policy and existing review blockers are unchanged; no component
+selection, PrepareForBackup, BackupComplete, file extraction or restore.
+
+### Snapshot fixture data dictionary
+
+| Field | Meaning |
+| --- | --- |
+| state | Fixture not passed, or complete lab lifecycle pass |
+| host / ownership_state | Observed lab host and cooperative host lock result |
+| critical_volume_plan | Existing live critical set, volume/partition correlation and unchanged blockers |
+| fixture.context | Explicit VSS_CTX_FILE_SHARE_BACKUP |
+| fixture.stage | Last observed definition, creation or mapping milestone |
+| fixture.defined | Exact pre-creation original GUID, set and member IDs; may be partial on definition failure |
+| fixture.members | Confirmed original volume, set, snapshot, provider GUID and native attributes/state |
+| fixture.cleanup_state | Result of owned snapshot cleanup calls |
+| fixture.absence_state | Independent exact-ID absence observation after release, unverified, or not performed |
+| fixture.writer_coordination_state / capture_state | Not performed |
+| fixture.coverage_state / authorization_state | Not established / not performed |
+
+### Snapshot fixture code map
+
+- `RunADSystemStateSnapshotFixture`: expected host, interactive identity,
+  cooperative mutex, exact critical-set review.
+- `reviewADFixtureCriticalVolumes`: refuse scope change, held identities
+  and incomplete correlation.
+- `RunADNoWriterSnapshotFixture`: separate no-writers requester inside
+  the initialized Identify apartment.
+- `defineNativeSnapshotSet`: shared capability and exact member definition;
+  no PrepareForBackup or actual creation.
+- `recordLabSnapshotIDs`: create-only pre-creation operator evidence.
+- `runADNoWriterFixture`: bounded lifecycle, partial failures, abort,
+  exact-owned cleanup and independent absence gate.
+- `validateADNoWriterFixtureMembers` / `validateADNoWriterAttributes`:
+  no-writers mapping validation separate from the production policy.
+- `openADContextRequester` / `VerifyADHistoricalSnapshotAbsence`:
+  shared context-specific requester and independent exact-ID query.
+- `TestADNoWriterSnapshotFixture*`, `TestADSystemStateSnapshotFixtureSources`,
+  `TestADSnapshotFixtureEvidence`: injected lifecycle, refusal and evidence
+  custody tests; none creates a snapshot.
+
+```mermaid
+flowchart TD
+    A[Explicit lab host and two volume GUIDs] --> B[Shared host mutex and live identity review]
+    B --> C[Separate no-writer requester]
+    C --> D[Recheck support and define exact set]
+    D --> E[Create-only synchronized ID evidence]
+    E --> F[DoSnapshotSet and validate member properties]
+    D --> G[Failure or completion cleanup]
+    E --> G
+    F --> G
+    G --> H[Release then independent exact-ID absence query]
+    H --> I[Lab result only - no AD capture authority]
+```
+
 ## Code map
 
 - ad_restore_range.go: verified random access to encrypted object ranges.

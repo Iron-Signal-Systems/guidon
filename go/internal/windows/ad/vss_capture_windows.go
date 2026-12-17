@@ -246,6 +246,17 @@ func validateADSnapshotVolumes(volumes []string)error{
 // IDs before PrepareForBackup or DoSnapshotSet.
 func (r *adCopyRequester) startSnapshotSet(volumes []string)error{
 	if r.stage!="components_selected"{return fmt.Errorf("VSS components not selected")}
+	if err:=r.defineNativeSnapshotSet(volumes);err!=nil{return err}
+	r.stage="snapshot_set_defined"
+	return nil
+}
+
+// defineNativeSnapshotSet shares the exact native identity and support
+// checks with the isolated no-writer lab fixture. The caller owns the
+// lifecycle/authorization gates; this function only defines the set, and
+// never calls PrepareForBackup or DoSnapshotSet.
+func (r *adCopyRequester) defineNativeSnapshotSet(volumes []string)error{
+	if r.set!=(syscall.GUID{})||len(r.snapshots)!=0{return fmt.Errorf("VSS snapshot set already defined")}
 	if err:=validateADSnapshotVolumes(volumes);err!=nil{return err}
 	for _,v:=range volumes{
 		observation:=queryVSSVolumeSupport(r.backup,v)
@@ -267,11 +278,10 @@ func (r *adCopyRequester) startSnapshotSet(volumes []string)error{
 		hr:=r.call(vssAddToSnapshotSet,uintptr(unsafe.Pointer(p)),uintptr(unsafe.Pointer(&provider[0])),uintptr(unsafe.Pointer(&snapshot)))
 		runtime.KeepAlive(p);runtime.KeepAlive(&provider);runtime.KeepAlive(&snapshot)
 		if err:=vssOK("AddToSnapshotSet",hr);err!=nil{return err}
-		if snapshot==(syscall.GUID{})||seen[snapshot]{return fmt.Errorf("invalid snapshot identity")}
+		if snapshot==(syscall.GUID{})||snapshot==r.set||seen[snapshot]{return fmt.Errorf("invalid snapshot identity")}
 		seen[snapshot]=true
 		r.snapshots[v]=snapshot
 	}
-	r.stage="snapshot_set_defined"
 	return nil
 }
 
